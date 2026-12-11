@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Trove — Semua tools yang kamu butuhkan, dalam satu tempat</title>
+    <meta
+      name="description"
+      content="Semua tools yang kamu butuhkan, dalam satu tempat. Unduh media TikTok & Instagram, edit stiker Brat, baca berita real-time, OSINT, hingga bypass link."
+    />
+    <meta property="og:title" content="Trove — Semua tools yang kamu butuhkan, dalam satu tempat" />
+    <meta
+      property="og:description"
+      content="Semua tools yang kamu butuhkan, dalam satu tempat. Cepat, bersih, modern, dan responsif di setiap perangkat."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Anton&family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600;1,700&family=DM+Sans:ital,wght@0,500;0,700;1,500;1,700&family=JetBrains+Mono:wght@400;500;600&family=Lora:ital,wght@0,500;0,700;1,500;1,700&family=Oswald:wght@500;700&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600;1,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('trove-theme');
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="min-h-screen antialiased selection:bg-[#FFD014] selection:text-[#111111]">
+    <div id="app"></div>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js" defer></script>
+    <script type="module" src="/src/js/app.js"></script>
+  </body>
+</html>

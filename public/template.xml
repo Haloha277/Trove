@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<scene title="Trove Screenshot XML" width="1080" height="1920" exportWidth="1080" exportHeight="1920" precompose="dynamicResolution" bgcolor="#ff121216" totalTime="2000" fps="30">
+  <media uri="content://media/external/images/media/1" filename="screenshot.png" title="screenshot.png" type="image/png" width="1080" height="1920" />
+  <shape id="1001" label="Screenshot Asli (Ganti Media)" startTime="0" endTime="2000" fillType="media" fillImage="content://media/external/images/media/1" mediaFillMode="fill" s=".rect">
+    <transform>
+      <location value="540.000000,960.000000,0.000000" />
+      <scale value="1.000000,1.000000" />
+    </transform>
+    <property name="size" type="vec2" value="540.000000,960.000000" />
+  </shape>
+  <text id="text-placeholder" label="Teks OCR" startTime="0" endTime="2000" fillType="color" mediaFillMode="fill" size="8.000000" font="googlefonts?name=Roboto&amp;weight=500" wrapWidth="880" align="left">
+    <transform>
+      <location value="540.000000,960.000000,0.000000" />
+      <scale value="1.000000,1.000000" />
+    </transform>
+    <fillColor value="#ffffffff" />
+    <content>TEXT_PLACEHOLDER</content>
+  </text>
+</scene>

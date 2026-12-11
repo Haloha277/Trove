@@ -1,0 +1,1128 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   Trove Design System — Modern Neo-Pop Tactile & Soft-Shadow Elevation
+   Menggabungkan estetika folder-tab khas Trove dengan glassmorphism lembut,
+   bayangan halus berlapis, dan mikro-interaksi responsif (100–200ms).
+   ========================================================================== */
+
+:root {
+  --bg-canvas: #faf8f2;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #f3f0e7;
+  --bg-glass: rgba(250, 248, 242, 0.84);
+  --text-primary: #111111;
+  --text-secondary: #52525b;
+  --text-muted: #71717a;
+  --border-ink: #171717;
+  --shadow-ink: #171717;
+  --shadow-soft: rgba(17, 17, 17, 0.08);
+
+  /* Pop Accents */
+  --pop-yellow: #ffd014;
+  --pop-green: #22c55e;
+  --pop-coral: #ff4d79;
+  --pop-violet: #8b74ff;
+  --pop-lime: #a3e635;
+  --pop-butter: #ffe082;
+  --pop-slate: #a1a1aa;
+
+  /* Semantic States */
+  --state-error-bg: #fff1f2;
+  --state-error-border: #be123c;
+  --state-error-text: #9f1239;
+  --state-success-bg: #f0fdf4;
+  --state-success-text: #166534;
+}
+
+.dark {
+  --bg-canvas: #121318;
+  --bg-surface: #1b1c23;
+  --bg-surface-muted: #24252f;
+  --bg-glass: rgba(18, 19, 24, 0.84);
+  --text-primary: #f6f4ee;
+  --text-secondary: #b7b7c4;
+  --text-muted: #8a8a99;
+  --border-ink: #e5e1d5;
+  --shadow-ink: #070709;
+  --shadow-soft: rgba(0, 0, 0, 0.36);
+
+  --state-error-bg: #3b151e;
+  --state-error-border: #fb7185;
+  --state-error-text: #fecdd3;
+  --state-success-bg: #132d1c;
+  --state-success-text: #bbf7d0;
+}
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 180ms ease, color 180ms ease;
+    overflow-x: hidden;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--pop-yellow);
+    outline-offset: 2px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Glass Header, Elevated Surfaces & Tactile Micro-Interactions
+   -------------------------------------------------------------------------- */
+
+.trove-glass-header {
+  background-color: var(--bg-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 20px -8px var(--shadow-soft);
+}
+
+.trove-surface {
+  background-color: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  box-shadow: 0 10px 26px -12px var(--shadow-soft), 4px 4px 0 0 var(--shadow-ink);
+}
+
+.trove-surface-sm {
+  background-color: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  box-shadow: 0 6px 16px -8px var(--shadow-soft), 3px 3px 0 0 var(--shadow-ink);
+}
+
+.trove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.625rem 1.25rem;
+  border: 2px solid var(--border-ink);
+  border-radius: 0.875rem;
+  font-weight: 700;
+  font-size: 0.9375rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: 0 4px 12px -4px var(--shadow-soft), 3px 3px 0 0 var(--shadow-ink);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease;
+}
+
+.trove-btn:hover:not(:disabled) {
+  transform: translate(-1.5px, -2px);
+  box-shadow: 0 10px 20px -8px var(--shadow-soft), 4.5px 4.5px 0 0 var(--shadow-ink);
+}
+
+.trove-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 0 var(--shadow-ink);
+}
+
+.trove-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.trove-btn-primary {
+  background-color: var(--pop-yellow);
+  color: #111111;
+}
+
+.trove-btn-primary:hover:not(:disabled) {
+  background-color: #ffe047;
+}
+
+.trove-btn-secondary {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.trove-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-surface-muted);
+}
+
+.trove-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.5rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 2px solid var(--border-ink);
+  border-radius: 0.875rem;
+  box-shadow: 0 4px 12px -4px var(--shadow-soft), 3px 3px 0 0 var(--shadow-ink);
+  cursor: pointer;
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.trove-icon-btn:hover {
+  transform: translate(-1.5px, -2px);
+  box-shadow: 0 10px 18px -6px var(--shadow-soft), 4.5px 4.5px 0 0 var(--shadow-ink);
+}
+
+.trove-icon-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 0 var(--shadow-ink);
+}
+
+/* --------------------------------------------------------------------------
+   Folder-Tab Cards (Signature Motif from Reference UI)
+   -------------------------------------------------------------------------- */
+
+.trove-folder-wrap {
+  position: relative;
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.trove-folder-tab {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 78px;
+  height: 14px;
+  border: 2px solid var(--border-ink);
+  border-bottom: 0;
+  border-top-left-radius: 0.55rem;
+  border-top-right-radius: 0.55rem;
+  z-index: 1;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.trove-folder-card {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  background-color: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  border-radius: 1.05rem;
+  border-top-left-radius: 0;
+  box-shadow: 0 10px 24px -10px var(--shadow-soft), 4px 4px 0 0 var(--shadow-ink);
+  padding: 1.25rem;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease;
+}
+
+.trove-folder-interactive:hover .trove-folder-card,
+.trove-folder-interactive:hover .trove-folder-tab {
+  transform: translate(-2px, -3px);
+}
+
+.trove-folder-interactive:hover .trove-folder-card {
+  box-shadow: 0 16px 32px -12px var(--shadow-soft), 6px 6px 0 0 var(--shadow-ink);
+}
+
+.trove-folder-interactive:hover .trove-icon-square {
+  transform: scale(1.06) rotate(-2deg);
+}
+
+.trove-folder-interactive:hover .trove-card-arrow {
+  transform: translate(2px, -2px);
+}
+
+.trove-folder-interactive:active .trove-folder-card,
+.trove-folder-interactive:active .trove-folder-tab {
+  transform: translate(2px, 2px);
+}
+
+.trove-folder-interactive:active .trove-folder-card {
+  box-shadow: 2px 2px 0 0 var(--shadow-ink);
+}
+
+.trove-icon-square {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--border-ink);
+  border-radius: 0.75rem;
+  color: #111111;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.trove-card-arrow {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* News & List Card micro-interaction */
+.trove-list-card {
+  background-color: var(--bg-surface);
+  border: 2px solid var(--border-ink);
+  border-radius: 1rem;
+  box-shadow: 0 8px 20px -10px var(--shadow-soft), 3px 3px 0 0 var(--shadow-ink);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease;
+}
+
+.trove-list-card:hover {
+  transform: translate(-1.5px, -2.5px);
+  box-shadow: 0 14px 28px -10px var(--shadow-soft), 5px 5px 0 0 var(--shadow-ink);
+}
+
+.trove-list-card:active {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: 1.5px 1.5px 0 0 var(--shadow-ink);
+}
+
+/* Color Accents for Folder Tabs & Icon Squares */
+.accent-green { background-color: var(--pop-green); }
+.accent-coral { background-color: var(--pop-coral); }
+.accent-yellow { background-color: var(--pop-yellow); }
+.accent-butter { background-color: var(--pop-butter); }
+.accent-lime { background-color: var(--pop-lime); }
+.accent-violet { background-color: var(--pop-violet); }
+.accent-slate { background-color: var(--pop-slate); }
+
+/* --------------------------------------------------------------------------
+   Animations, Shimmer Skeletons & Smooth Toast
+   -------------------------------------------------------------------------- */
+
+@keyframes troveFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.trove-fade-in {
+  animation: troveFadeUp 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes troveSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.trove-spin {
+  animation: troveSpin 0.8s linear infinite;
+}
+
+@keyframes troveShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.trove-skeleton {
+  background-color: var(--bg-surface-muted);
+  background-image: linear-gradient(
+    90deg,
+    var(--bg-surface-muted) 25%,
+    rgba(255, 255, 255, 0.45) 50%,
+    var(--bg-surface-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: troveShimmer 1.6s ease-in-out infinite;
+}
+
+.dark .trove-skeleton {
+  background-image: linear-gradient(
+    90deg,
+    var(--bg-surface-muted) 25%,
+    rgba(255, 255, 255, 0.08) 50%,
+    var(--bg-surface-muted) 75%
+  );
+}
+
+/* Geometric backdrop blocks inspired by reference framing */
+.trove-geo-yellow {
+  background-color: var(--pop-yellow);
+  opacity: 0.24;
+}
+.dark .trove-geo-yellow {
+  opacity: 0.08;
+}
+
+.trove-geo-violet {
+  background-color: var(--pop-violet);
+  opacity: 0.22;
+}
+.dark .trove-geo-violet {
+  opacity: 0.1;
+}
+
+.trove-geo-coral {
+  background-color: var(--pop-coral);
+  opacity: 0.2;
+}
+.dark .trove-geo-coral {
+  opacity: 0.09;
+}
+
+/* Smooth Toast Notification */
+.trove-toast {
+  background-color: var(--text-primary);
+  color: var(--bg-canvas);
+  border: 2px solid var(--border-ink);
+  box-shadow: 0 12px 24px -8px var(--shadow-soft), 4px 4px 0 0 var(--pop-yellow);
+  opacity: 0;
+  transform: translateY(14px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.trove-toast[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+/* Checkerboard background for transparent PNG previews */
+.trove-checkerboard {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #e4e4e7 25%, transparent 25%),
+    linear-gradient(-45deg, #e4e4e7 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e4e4e7 75%),
+    linear-gradient(-45deg, transparent 75%, #e4e4e7 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+.dark .trove-checkerboard {
+  background-color: #1f2026;
+  background-image:
+    linear-gradient(45deg, #2b2c35 25%, transparent 25%),
+    linear-gradient(-45deg, #2b2c35 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2b2c35 75%),
+    linear-gradient(-45deg, transparent 75%, #2b2c35 75%);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* --------------------------------------------------------------------------
+   Custom Smooth Downward Dropdown & Quick Find Overlay
+   -------------------------------------------------------------------------- */
+
+.trove-dropdown {
+  z-index: 20;
+}
+
+.trove-dropdown[data-open="true"] {
+  z-index: 50;
+}
+
+.trove-dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.875rem;
+  border: 2px solid var(--border-ink);
+  border-radius: 0.875rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+  box-shadow: 0 4px 12px -4px var(--shadow-soft), 3px 3px 0 0 var(--shadow-ink);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease;
+}
+
+.trove-dropdown-trigger:hover {
+  background-color: var(--bg-surface-muted);
+}
+
+.trove-dropdown[data-open="true"] .trove-dropdown-trigger {
+  background-color: var(--bg-surface-muted);
+  box-shadow: 2px 2px 0 0 var(--shadow-ink);
+  transform: translate(1px, 1px);
+}
+
+.trove-dropdown-chevron {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.trove-dropdown[data-open="true"] .trove-dropdown-chevron {
+  transform: rotate(180deg);
+}
+
+.trove-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 7px);
+  z-index: 60;
+  max-height: 17rem;
+  overflow-y: auto;
+  padding: 0.375rem;
+  border: 2px solid var(--border-ink);
+  border-radius: 0.95rem;
+  background-color: var(--bg-surface);
+  box-shadow: 0 16px 32px -10px var(--shadow-soft), 5px 5px 0 0 var(--shadow-ink);
+  transform-origin: top center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-8px) scaleY(0.94);
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 180ms;
+}
+
+.trove-dropdown[data-open="true"] .trove-dropdown-menu {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scaleY(1);
+}
+
+.trove-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.625rem;
+  font-size: 0.8125rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.trove-dropdown-item:hover:not(:disabled),
+.trove-dropdown-item[data-highlighted="true"]:not(:disabled) {
+  background-color: var(--bg-surface-muted);
+}
+
+.trove-dropdown-item[data-selected="true"] {
+  background-color: rgba(255, 208, 20, 0.22);
+}
+
+.dark .trove-dropdown-item[data-selected="true"] {
+  background-color: rgba(255, 208, 20, 0.14);
+}
+
+.trove-dropdown-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes troveDropDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.trove-quickfind-panel {
+  animation: troveDropDown 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: top right;
+}
+
+/* --------------------------------------------------------------------------
+   Pinterest-Style Pin Detail Viewer & Bottom Sheet Animations
+   -------------------------------------------------------------------------- */
+
+@keyframes trovePinBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes trovePinModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes troveBottomSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes troveHeartPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.15) translateY(-10px);
+  }
+}
+
+.trove-pin-backdrop {
+  animation: trovePinBackdropIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.trove-pin-modal {
+  animation: trovePinModalIn 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.trove-pin-sheet {
+  animation: troveBottomSheetIn 230ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.trove-heart-burst {
+  animation: troveHeartPop 650ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trove-fade-in,
+  .trove-skeleton,
+  .trove-btn,
+  .trove-icon-btn,
+  .trove-folder-card,
+  .trove-folder-tab,
+  .trove-icon-square,
+  .trove-card-arrow,
+  .trove-list-card,
+  .trove-toast,
+  .trove-dropdown-trigger,
+  .trove-dropdown-chevron,
+  .trove-dropdown-menu,
+  .trove-dropdown-item,
+  .trove-quickfind-panel,
+  .trove-pin-backdrop,
+  .trove-pin-modal,
+  .trove-pin-sheet,
+  .trove-heart-burst {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   YTPlay Cinematic Streaming Surface & Player Tokens (Scoped to YTPlay only)
+   -------------------------------------------------------------------------- */
+
+.ytplay-shell {
+  --yt-bg-top: #2b180e;
+  --yt-bg-mid: #16100d;
+  --yt-bg-bottom: #0c0a09;
+  --yt-surface: rgba(255, 255, 255, 0.06);
+  --yt-surface-hover: rgba(255, 255, 255, 0.11);
+  --yt-border: rgba(255, 255, 255, 0.11);
+  --yt-text: #f7f4ef;
+  --yt-muted: #b6aaa3;
+  --yt-accent: #ffffff;
+  background: linear-gradient(180deg, var(--yt-bg-mid) 0%, var(--yt-bg-bottom) 46%, #090808 100%);
+  color: var(--yt-text);
+  transition: background 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ytplay-player-backdrop {
+  --yt-bg-top: #442211;
+  --yt-bg-mid: #25130a;
+  --yt-bg-bottom: #120b08;
+  background: linear-gradient(180deg, var(--yt-bg-top) 0%, var(--yt-bg-mid) 45%, var(--yt-bg-bottom) 100%);
+  color: #f7f4ef;
+  transition: background 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ytplay-mini-surface {
+  --yt-bg-top: #2c190f;
+  --yt-bg-bottom: #140e0b;
+  background: linear-gradient(90deg, var(--yt-bg-top) 0%, var(--yt-bg-bottom) 100%);
+  color: #f7f4ef;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 36px -12px rgba(0, 0, 0, 0.65);
+  transition: background 380ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ytplay-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.22);
+  outline: none;
+}
+
+.ytplay-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ytplay-range::-webkit-slider-thumb:hover {
+  transform: scale(1.22);
+}
+
+.ytplay-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.ytplay-lyric-line {
+  transition: opacity 220ms ease, transform 240ms cubic-bezier(0.16, 1, 0.3, 1), color 220ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ytplay-shell,
+  .ytplay-player-backdrop,
+  .ytplay-mini-surface,
+  .ytplay-lyric-line {
+    transition: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Scoped Explorer Helpers (Leaflet, WikiScope Articles, Observatory Panels)
+   -------------------------------------------------------------------------- */
+
+.trove-leaflet-host .leaflet-container {
+  z-index: 1;
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+}
+
+.trove-leaflet-host .leaflet-popup-content-wrapper,
+.trove-leaflet-host .leaflet-popup-tip {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 2px solid var(--border-ink);
+  box-shadow: 3px 3px 0 0 var(--shadow-ink);
+}
+
+.wikiscope-article {
+  line-height: 1.7;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.wikiscope-article h1,
+.wikiscope-article h2,
+.wikiscope-article h3,
+.wikiscope-article h4 {
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  margin-top: 1.35rem;
+  margin-bottom: 0.55rem;
+  line-height: 1.3;
+  scroll-margin-top: 5.5rem;
+}
+
+.wikiscope-article h2 {
+  font-size: 1.25rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 2px solid color-mix(in srgb, var(--border-ink) 22%, transparent);
+}
+
+.wikiscope-article h3 {
+  font-size: 1.075rem;
+}
+
+.wikiscope-article p {
+  margin-bottom: 0.85rem;
+}
+
+.wikiscope-article a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dark .wikiscope-article a {
+  color: #60a5fa;
+}
+
+.wikiscope-article ul,
+.wikiscope-article ol {
+  margin: 0.65rem 0 0.95rem 1.35rem;
+  list-style: disc;
+}
+
+.wikiscope-article ol {
+  list-style: decimal;
+}
+
+.wikiscope-article li {
+  margin-bottom: 0.3rem;
+}
+
+.wikiscope-article img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.625rem;
+}
+
+.wikiscope-article table {
+  width: 100%;
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.8125rem;
+}
+
+.wikiscope-article table.infobox {
+  max-width: 100%;
+  border: 2px solid var(--border-ink);
+  border-radius: 0.75rem;
+  background-color: var(--bg-surface-muted);
+  padding: 0.5rem;
+}
+
+.wikiscope-article th,
+.wikiscope-article td {
+  border: 1px solid color-mix(in srgb, var(--border-ink) 20%, transparent);
+  padding: 0.45rem 0.6rem;
+  vertical-align: top;
+  text-align: left;
+}
+
+.wikiscope-article th {
+  background-color: var(--bg-surface-muted);
+  font-weight: 700;
+}
+
+.wikiscope-article .mw-editsection {
+  display: none;
+}
+
+.trove-observatory-stage {
+  background: radial-gradient(circle at 50% 42%, #0c1426 0%, #050811 65%, #020307 100%);
+}
+
+/* ==========================================================================
+   Scoped Eksplorasi & Sains Design System (.trove-science-scope)
+   Modern Scientific Observatory & Editorial Museum aesthetic:
+   1px hairline borders, soft ambient depth, crisp typography, zero Neo-brutalism.
+   ========================================================================== */
+
+.trove-science-scope {
+  --sci-bg: #f8fafc;
+  --sci-surface: #ffffff;
+  --sci-surface-alt: #f1f5f9;
+  --sci-border: rgba(15, 23, 42, 0.11);
+  --sci-border-strong: rgba(15, 23, 42, 0.22);
+  --sci-text: #0f172a;
+  --sci-text-secondary: #475569;
+  --sci-text-muted: #64748b;
+  --sci-accent: #0f766e;
+  --sci-accent-hover: #115e59;
+  --sci-accent-soft: rgba(15, 118, 110, 0.09);
+  --sci-accent-ink: #ffffff;
+  --sci-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px -14px rgba(15, 23, 42, 0.12);
+  --sci-shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.06), 0 18px 36px -14px rgba(15, 23, 42, 0.16);
+  color: var(--sci-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.dark .trove-science-scope {
+  --sci-bg: #090d16;
+  --sci-surface: #111827;
+  --sci-surface-alt: #182234;
+  --sci-border: rgba(148, 163, 184, 0.16);
+  --sci-border-strong: rgba(148, 163, 184, 0.3);
+  --sci-text: #f1f5f9;
+  --sci-text-secondary: #cbd5e1;
+  --sci-text-muted: #94a3b8;
+  --sci-accent: #2dd4bf;
+  --sci-accent-hover: #5eead4;
+  --sci-accent-soft: rgba(45, 212, 191, 0.13);
+  --sci-accent-ink: #042f2e;
+  --sci-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 14px 32px -14px rgba(0, 0, 0, 0.52);
+  --sci-shadow-hover: 0 6px 16px rgba(0, 0, 0, 0.35), 0 22px 40px -14px rgba(0, 0, 0, 0.65);
+}
+
+.trove-science-scope .sci-card {
+  background-color: var(--sci-surface);
+  border: 1px solid var(--sci-border);
+  border-radius: 1.125rem;
+  box-shadow: var(--sci-shadow);
+  transition: border-color 160ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+.trove-science-scope .sci-card-interactive {
+  background-color: var(--sci-surface);
+  border: 1px solid var(--sci-border);
+  border-radius: 1.125rem;
+  box-shadow: var(--sci-shadow);
+  transition: border-color 160ms ease, box-shadow 180ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease;
+}
+
+.trove-science-scope .sci-card-interactive:hover {
+  border-color: var(--sci-border-strong);
+  box-shadow: var(--sci-shadow-hover);
+  transform: translateY(-2px);
+}
+
+.trove-science-scope .sci-subcard {
+  background-color: var(--sci-surface-alt);
+  border: 1px solid var(--sci-border);
+  border-radius: 0.875rem;
+}
+
+.trove-science-scope .sci-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.95rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--sci-border-strong);
+  background-color: var(--sci-surface);
+  color: var(--sci-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.trove-science-scope .sci-input::placeholder {
+  color: var(--sci-text-muted);
+}
+
+.trove-science-scope .sci-input:focus {
+  outline: none;
+  border-color: var(--sci-accent);
+  box-shadow: 0 0 0 3px var(--sci-accent-soft);
+}
+
+.trove-science-scope .sci-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 40px;
+  padding: 0.5rem 0.95rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--sci-border-strong);
+  background-color: var(--sci-surface);
+  color: var(--sci-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease, color 140ms ease;
+}
+
+.trove-science-scope .sci-btn:hover:not(:disabled) {
+  background-color: var(--sci-surface-alt);
+  border-color: var(--sci-border-strong);
+}
+
+.trove-science-scope .sci-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.trove-science-scope .sci-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.trove-science-scope .sci-btn-primary {
+  background-color: var(--sci-accent);
+  border-color: var(--sci-accent);
+  color: var(--sci-accent-ink);
+}
+
+.trove-science-scope .sci-btn-primary:hover:not(:disabled) {
+  background-color: var(--sci-accent-hover);
+  border-color: var(--sci-accent-hover);
+}
+
+.trove-science-scope .sci-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.65rem;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--sci-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.trove-science-scope .sci-tab:hover {
+  background-color: var(--sci-surface-alt);
+  color: var(--sci-text);
+}
+
+.trove-science-scope .sci-tab[aria-pressed="true"],
+.trove-science-scope .sci-tab.sci-tab-active {
+  background-color: var(--sci-accent-soft);
+  border-color: color-mix(in srgb, var(--sci-accent) 32%, transparent);
+  color: var(--sci-accent);
+}
+
+.trove-science-scope .sci-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--sci-border);
+  background-color: var(--sci-surface-alt);
+  color: var(--sci-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.trove-science-scope .sci-chip:hover {
+  border-color: var(--sci-accent);
+  color: var(--sci-text);
+}
+
+.trove-science-scope .sci-chip-active {
+  background-color: var(--sci-accent);
+  border-color: var(--sci-accent);
+  color: var(--sci-accent-ink);
+}
+
+/* Override Trove dropdown & Leaflet inside science scope for smooth non-brutalist look */
+.trove-science-scope .trove-dropdown-trigger {
+  border: 1px solid var(--sci-border-strong);
+  border-radius: 0.75rem;
+  background-color: var(--sci-surface);
+  color: var(--sci-text);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.trove-science-scope .trove-dropdown-trigger:hover {
+  background-color: var(--sci-surface-alt);
+}
+
+.trove-science-scope .trove-dropdown[data-open="true"] .trove-dropdown-trigger {
+  box-shadow: 0 0 0 3px var(--sci-accent-soft);
+  border-color: var(--sci-accent);
+  transform: none;
+}
+
+.trove-science-scope .trove-dropdown-menu {
+  border: 1px solid var(--sci-border-strong);
+  border-radius: 0.875rem;
+  background-color: var(--sci-surface);
+  box-shadow: 0 16px 36px -10px rgba(15, 23, 42, 0.22);
+}
+
+.trove-science-scope .trove-leaflet-host {
+  border: 1px solid var(--sci-border-strong) !important;
+  border-radius: 1rem !important;
+  box-shadow: var(--sci-shadow);
+}
+
+.trove-science-scope .trove-leaflet-host .leaflet-popup-content-wrapper,
+.trove-science-scope .trove-leaflet-host .leaflet-popup-tip {
+  background: var(--sci-surface);
+  color: var(--sci-text);
+  border: 1px solid var(--sci-border-strong);
+  box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.24);
+}
+
+.trove-science-scope .wikiscope-article h2 {
+  border-bottom: 1px solid var(--sci-border);
+}
+
+.trove-science-scope .wikiscope-article table.infobox {
+  border: 1px solid var(--sci-border-strong);
+  background-color: var(--sci-surface-alt);
+}
+
+/* Deep Space Observatory Panel for Solar System 2D */
+.sci-observatory {
+  background: radial-gradient(circle at 50% 35%, #111c33 0%, #090e1a 60%, #050811 100%);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 1.125rem;
+  color: #f1f5f9;
+  box-shadow: 0 20px 44px -18px rgba(2, 6, 23, 0.72);
+}
+
+.sci-observatory-card {
+  background-color: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 0.875rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trove-science-scope .sci-card,
+  .trove-science-scope .sci-card-interactive,
+  .trove-science-scope .sci-btn,
+  .trove-science-scope .sci-tab {
+    transition: none !important;
+  }
+}
+

@@ -1,0 +1,2630 @@
+IMPLEMENTATION TASK — EARTHQUAKE MONITOR V2 FOR TROVE
+
+Halo! Saya ingin mengembangkan tool baru bernama Earthquake Monitor v2 di dalam website Trove, sebuah platform multifungsi yang sudah memiliki arsitektur, sistem navigasi, komponen, dan design system sendiri.
+
+Ini adalah VERSI KEDUA. Earthquake Monitor versi lama sudah ada di Trove. Jangan menimpa, menghapus, atau merusak implementasi versi lama.
+
+Tugas kamu adalah mengembangkan Earthquake Monitor v2 sebagai tool mandiri yang jauh lebih lengkap, informatif, interaktif, dan kaya visual.
+
+---
+
+A. WAJIB: AUDIT SEBELUM IMPLEMENTASI
+
+Sebelum menulis kode:
+
+1. Pelajari seluruh struktur proyek Trove.
+2. Identifikasi framework, routing, state management, komponen, sistem API, dan dependency yang sudah digunakan.
+3. Temukan implementasi Earthquake Monitor lama.
+4. Pelajari bagaimana tool-tool lain didaftarkan dan diakses.
+5. Identifikasi design system Neo-brutalism milik Trove.
+6. Periksa kemungkinan konflik route, komponen, CSS, dependency, dan state.
+7. Periksa endpoint API yang diberikan di bawah.
+8. Jangan mengubah arsitektur global hanya untuk mengakomodasi tool baru.
+
+Buat implementasi yang mengikuti pola dan standar proyek saat ini.
+
+PENTING: Earthquake Monitor v2 harus mempunyai identitas, route, dan implementasi terpisah dari Earthquake Monitor lama.
+
+Nama yang terlihat di navigasi dan halaman harus:
+Earthquake Monitor v2
+
+---
+
+B. API INTEGRATION
+
+API utama:
+
+https://trove-earthquake-api.vercel.app/
+
+Endpoint data:
+
+GET https://trove-earthquake-api.vercel.app/api/earthquakes?source=all&days=1
+
+Parameter yang sudah diketahui:
+
+- source=all
+- source=usgs
+- source=bmkg
+- days=1
+
+Respons yang terlihat dari pengujian pengguna memiliki struktur JSON dengan informasi seperti:
+
+- ok
+- generatedAt
+- query
+- sources
+- data
+- id
+- source
+- magnitude
+- place
+- time
+- latitude
+- longitude
+- depthKm
+- tsunami
+- felt
+- alert
+- significance
+- status
+- magnitudeType
+- url
+- updated
+
+Jangan mengasumsikan seluruh field selalu tersedia atau tidak null.
+
+API integration requirements
+
+1. Gunakan API milik kami sebagai sumber data utama.
+2. Jangan mengganti endpoint dengan data dummy.
+3. Jangan membuat data gempa palsu.
+4. Jangan mengasumsikan endpoint yang belum tersedia.
+5. Periksa struktur respons aktual sebelum melakukan mapping.
+6. Tangani nilai null, data kosong, format tanggal tidak valid, timeout, HTTP error, dan kegagalan upstream.
+7. Tampilkan status sumber data secara terpisah.
+8. Pertahankan identitas sumber USGS dan BMKG.
+9. Jangan menggabungkan kejadian dari dua sumber secara sembarangan.
+10. Jangan menampilkan data lama seolah-olah merupakan data terbaru.
+
+Jika membutuhkan fitur yang belum disediakan API, audit implementasi backend terlebih dahulu. Tentukan apakah API perlu ditingkatkan sebelum membuat fitur tersebut.
+
+Jangan mengarang endpoint baru lalu menganggap endpoint tersebut sudah tersedia.
+
+Data freshness
+
+- Tampilkan waktu pembaruan terakhir.
+- Sediakan tombol refresh manual.
+- Gunakan pembaruan berkala dengan interval yang wajar.
+- Hindari request berlebihan.
+- Hormati cache dan batas permintaan sumber data.
+- Jika API gagal, tampilkan data terakhir hanya dengan label yang jelas bahwa data tersebut sudah tidak diperbarui.
+
+---
+
+C. MAIN DASHBOARD
+
+Buat dashboard utama yang terasa seperti pusat pemantauan aktivitas gempa bumi.
+
+Komponen:
+
+1. Overview statistics
+
+Tampilkan statistik yang benar-benar dihitung dari respons API:
+
+- Total gempa dalam periode terpilih.
+- Gempa dengan magnitudo terbesar.
+- Gempa terdalam.
+- Gempa terbaru.
+- Jumlah kejadian berdasarkan sumber.
+- Jumlah gempa yang memiliki informasi felt atau alert, jika tersedia.
+
+Jangan membuat angka statistik statis.
+
+2. Live Earthquake Map
+
+Ini harus menjadi salah satu fitur utama.
+
+Gunakan peta interaktif dengan:
+
+- Marker lokasi gempa.
+- Ukuran marker berdasarkan magnitudo.
+- Warna marker berdasarkan kategori visual yang konsisten.
+- Popup informasi gempa.
+- Zoom dan pan.
+- Clustering jika jumlah marker banyak.
+- Legend yang menjelaskan visualisasi.
+- Filter berdasarkan sumber dan magnitudo.
+- Pilihan tampilan global dan Indonesia.
+- Klik marker untuk membuka detail kejadian.
+
+Pastikan latitude dan longitude tidak tertukar.
+
+Peta harus responsif dan tetap nyaman digunakan di perangkat mobile.
+
+Gunakan library peta yang sudah tersedia di proyek. Jika belum ada, evaluasi Leaflet terlebih dahulu.
+
+Jika menggunakan OpenStreetMap:
+
+- Gunakan tile URL resmi.
+- Tampilkan atribusi OpenStreetMap.
+- Hormati tile usage policy.
+- Jangan melakukan prefetch atau scraping tile.
+
+3. Recent Earthquake Feed
+
+Tampilkan daftar gempa terbaru dalam bentuk yang mudah dipindai.
+
+Setiap item menampilkan:
+
+- Magnitudo.
+- Lokasi.
+- Waktu lokal.
+- Kedalaman.
+- Sumber.
+- Status informasi jika tersedia.
+
+Tambahkan:
+
+- Search.
+- Sorting.
+- Filter.
+- Pagination atau lazy loading jika diperlukan.
+
+Klik item harus membuka detail gempa.
+
+---
+
+D. EARTHQUAKE DETAIL PAGE
+
+Buat halaman atau panel detail untuk setiap kejadian.
+
+Informasi:
+
+1. Magnitude.
+2. Magnitude type.
+3. Lokasi.
+4. Tanggal dan waktu.
+5. Kedalaman.
+6. Latitude dan longitude.
+7. Sumber laporan.
+8. Status review jika tersedia.
+9. Felt reports jika tersedia.
+10. Significance jika tersedia.
+11. Tsunami information jika tersedia.
+12. Alert information jika tersedia.
+13. Last updated.
+14. Link ke halaman sumber resmi.
+
+Jangan menampilkan informasi yang tidak disediakan sumber sebagai fakta.
+
+Berikan penjelasan singkat untuk istilah teknis agar pengguna awam bisa memahami data.
+
+Jika informasi tidak tersedia, tampilkan "Tidak tersedia dari sumber" atau sembunyikan field tersebut.
+
+Jangan menyimpulkan bahwa tidak ada risiko tsunami hanya karena field tertentu kosong.
+
+---
+
+E. ADVANCED ANALYTICS
+
+Buat bagian analitik berdasarkan data yang benar-benar tersedia.
+
+Fitur yang diinginkan:
+
+- Distribusi magnitudo.
+- Distribusi kedalaman.
+- Grafik aktivitas berdasarkan waktu.
+- Perbandingan jumlah kejadian berdasarkan sumber.
+- Statistik berdasarkan periode.
+- Statistik wilayah jika data geografis memadai.
+
+Filter periode:
+
+- 1 jam.
+- 24 jam.
+- 7 hari.
+- 30 hari.
+
+Jika API saat ini belum mendukung periode atau filter tertentu, jangan membuat hasil palsu. Tingkatkan backend terlebih dahulu atau jelaskan keterbatasannya.
+
+Semua grafik harus memiliki:
+
+- Judul.
+- Label sumbu.
+- Satuan.
+- Tooltip.
+- Empty state.
+- Keterangan periode.
+- Sumber data.
+
+---
+
+F. EARTHQUAKE SCIENCE CENTER
+
+Saya ingin tool ini bukan sekadar menampilkan angka gempa, tetapi juga menjadi pusat edukasi ilmiah.
+
+Buat section edukasi yang terstruktur:
+
+1. Understanding Earthquakes
+
+- Apa itu gempa bumi.
+- Bagaimana gempa terjadi.
+- Perbedaan fokus dan episentrum.
+- Perbedaan magnitudo dan intensitas.
+- Pengertian kedalaman gempa.
+
+2. Seismic Waves
+
+Jelaskan:
+
+- P-waves.
+- S-waves.
+- Surface waves.
+
+Sertakan diagram ilustratif yang mudah dipahami.
+
+3. Tectonic Plates
+
+Jelaskan:
+
+- Lempeng tektonik.
+- Batas konvergen.
+- Batas divergen.
+- Batas transform.
+- Hubungannya dengan aktivitas seismik Indonesia.
+
+Gunakan diagram atau ilustrasi ilmiah.
+
+4. Earthquake Magnitude
+
+Jelaskan skala magnitudo, bagaimana pengukurannya, dan mengapa magnitudo tidak sama dengan tingkat kerusakan.
+
+Hindari menyederhanakan dampak gempa menjadi satu kategori kerusakan yang pasti.
+
+5. Earthquake Safety
+
+Berikan informasi edukasi kesiapsiagaan gempa yang merujuk pada sumber resmi.
+
+Jangan menjadikan tool ini sebagai sistem peringatan dini atau pengganti instruksi otoritas setempat.
+
+---
+
+G. VISUAL ASSETS & IMAGE QUALITY
+
+Saya ingin informasi visual yang jauh lebih kaya daripada tool lama.
+
+Gunakan:
+
+- Diagram struktur bumi.
+- Ilustrasi gelombang seismik.
+- Ilustrasi lempeng tektonik.
+- Peta persebaran gempa.
+- Grafik ilmiah.
+- Foto instrumen seismograf.
+- Foto atau dokumentasi gempa yang relevan.
+
+Prioritaskan sumber resmi dan gambar yang memiliki izin penggunaan jelas.
+
+Untuk gambar USGS, periksa status copyright masing-masing aset. Jangan menganggap semua foto yang berada di situs USGS otomatis bebas digunakan.
+
+Untuk gambar BMKG, ikuti ketentuan sumber dan atribusinya.
+
+Jangan:
+
+- Menggunakan gambar AI generik sebagai dokumentasi kejadian nyata.
+- Mengambil foto bencana secara acak.
+- Menggunakan gambar yang tidak relevan.
+- Menggunakan gambar ber-watermark.
+- Membuat galeri foto palsu.
+- Menampilkan gambar kejadian tertentu tanpa sumber yang dapat diverifikasi.
+
+Jika gambar tidak tersedia, gunakan diagram SVG buatan sendiri yang akurat secara ilmiah.
+
+Semua gambar harus memiliki alt text dan responsive behavior.
+
+---
+
+H. DESIGN & USER EXPERIENCE
+
+Trove memiliki design system global Neo-brutalism.
+
+Pertahankan identitas tersebut.
+
+JANGAN mengganti seluruh desain Trove menjadi glassmorphism atau dashboard template generik.
+
+Namun, buat Earthquake Monitor v2 terasa seperti produk pemantauan data ilmiah yang profesional.
+
+Persyaratan:
+
+- Hierarki informasi jelas.
+- Tipografi konsisten.
+- Kontras yang baik.
+- Layout responsif.
+- Navigasi mudah dipahami.
+- Animasi halus dan tidak berlebihan.
+- Loading skeleton yang baik.
+- Empty state.
+- Error state.
+- Mobile-first behavior.
+- Tidak ada tombol dekoratif yang tidak berfungsi.
+- Tidak ada statistik palsu.
+- Tidak ada placeholder yang tertinggal.
+
+Gunakan screenshot referensi visual yang saya lampirkan sebagai acuan untuk komponen yang relevan, tanpa merusak identitas global Trove.
+
+---
+
+I. DATA SOURCES & ATTRIBUTION
+
+Tampilkan pusat sumber data yang dapat diakses pengguna.
+
+Sumber utama:
+
+- USGS Earthquake Hazards Program.
+- BMKG Data Gempabumi Terbuka.
+
+Tampilkan:
+
+- Nama penyedia.
+- Keterangan data.
+- Waktu pembaruan.
+- Link sumber asli.
+- Atribusi yang sesuai.
+
+Untuk peta, tampilkan atribusi provider peta.
+
+Jangan menghapus atribusi meskipun layout berubah.
+
+---
+
+J. SAFETY & ACCURACY
+
+Earthquake Monitor v2 merupakan alat pemantauan dan edukasi, bukan sistem peringatan dini resmi.
+
+Wajib:
+
+- Jangan memprediksi gempa.
+- Jangan membuat prediksi waktu atau lokasi gempa.
+- Jangan menyimpulkan keamanan suatu wilayah berdasarkan tidak adanya data.
+- Jangan membuat status tsunami sendiri.
+- Jangan mengubah data sumber tanpa mempertahankan provenance.
+- Jangan menyajikan estimasi sebagai pengukuran resmi.
+- Tampilkan timestamp dan sumber dengan jelas.
+- Arahkan pengguna ke otoritas resmi untuk informasi darurat.
+
+---
+
+K. TESTING & REGRESSION
+
+Setelah implementasi selesai, lakukan pengujian menyeluruh.
+
+Functional testing
+
+- Tool v2 bisa dibuka melalui navigasi Trove.
+- Tool lama tetap berfungsi.
+- API berhasil dipanggil.
+- Data USGS ditampilkan.
+- Data BMKG ditampilkan jika tersedia.
+- Filter bekerja.
+- Search bekerja.
+- Sorting bekerja.
+- Detail gempa sesuai dengan item yang dipilih.
+- Peta menampilkan koordinat yang benar.
+- Statistik dihitung dari data aktual.
+- Refresh bekerja.
+- Error state bekerja.
+
+Edge cases
+
+- API timeout.
+- API mengembalikan 500.
+- Data kosong.
+- Field null.
+- Koordinat tidak valid.
+- Data duplikat.
+- Sumber tertentu gagal sementara sumber lain tetap tersedia.
+- Respons API berubah atau tidak lengkap.
+- Tidak ada gambar yang tersedia.
+
+Regression testing
+
+Pastikan:
+
+- Earthquake Monitor lama tidak rusak.
+- Tool Trove lain tidak terpengaruh.
+- Routing tidak bentrok.
+- Tidak ada duplicate event listeners.
+- Tidak ada memory leaks.
+- Tidak ada dependency conflict.
+- Tidak ada CSS global yang bocor.
+- Build berhasil.
+- TypeScript check berhasil jika proyek menggunakan TypeScript.
+
+Jangan menyatakan pengujian berhasil jika belum benar-benar dijalankan.
+
+---
+
+L. FINAL REPORT
+
+Setelah selesai, berikan laporan:
+
+1. File yang dibuat.
+2. File yang dimodifikasi.
+3. Route tool v2.
+4. API endpoint yang digunakan.
+5. Fitur yang sudah berfungsi.
+6. Fitur yang belum dapat diimplementasikan dan alasannya.
+7. Hasil build.
+8. Hasil TypeScript check.
+9. Hasil functional testing.
+10. Hasil regression testing.
+11. Masalah yang ditemukan dan solusinya.
+
+PRIORITAS UTAMA:
+
+Akurasi data > fungsi nyata > stabilitas > UX > visual polish.
+
+Jangan hanya membuat tampilan yang terlihat bagus. Saya ingin Earthquake Monitor v2 menjadi tool yang benar-benar berfungsi, kaya informasi, akurat, dan layak menjadi bagian dari Trove.
+
+Mulai dengan audit proyek, lalu implementasikan secara bertahap. Jangan merusak fitur yang sudah ada.
+
+GLOBAL LOCATION SEARCH — REQUIRED
+
+Earthquake Monitor v2 MUST support location-based earthquake search worldwide.
+
+Users must be able to search by:
+
+City
+
+Country
+
+Province / state
+
+Administrative region
+
+Custom coordinates
+
+Search radius around a location
+
+Implementation requirements:
+
+Integrate a reliable geocoding provider to resolve place names into coordinates and administrative boundaries.
+
+Use USGS FDSN Event API for geographic earthquake queries.
+
+Support radius-based queries and bounding-box queries.
+
+For countries and administrative regions, use geographic boundary data and point-in-polygon filtering when exact boundaries are required. Do not treat a bounding rectangle as an exact country boundary.
+
+Allow users to select search radius, date range, minimum magnitude, and depth range.
+
+Show the searched location and search boundary on the map.
+
+Display the number of matching earthquakes and matching event list.
+
+Preserve the original source and event URL for every result.
+
+Clearly distinguish USGS results from BMKG results.
+
+Handle locations with no matching earthquakes gracefully.
+
+Do not invent coordinates or return results from an incorrectly resolved location.
+
+Keep geocoding and earthquake requests cached responsibly.
+
+Example searches:
+
+Earthquakes near Jakarta, Indonesia
+
+Earthquakes in Japan
+
+Earthquakes in California
+
+Earthquakes within 100 km of Tokyo
+
+Earthquakes in West Java during the last 30 days
+
+The location search must work globally, not only in Indonesia.
+
+Before implementation, inspect the current backend. If the existing Trove API does not support geographic queries, extend the backend rather than pretending the feature already works.
+
+tools 2 :
+
+WORLD GEOGRAPHY — FULL IMPLEMENTATION BRIEF FOR TROVE
+
+Halo. Saya ingin menambahkan satu tool baru bernama WORLD GEOGRAPHY ke dalam website Trove, yaitu platform kumpulan tools multifungsi.
+
+Ini bukan sekadar halaman informasi negara atau peta biasa. Saya ingin membangun pengalaman eksplorasi geografis dunia yang interaktif, informatif, modern, dan memiliki globe 3D sebagai pusat pengalaman.
+
+Implementasikan fitur ini secara serius, dengan memperhatikan arsitektur proyek yang sudah ada.
+
+---
+
+1. INSTRUKSI UTAMA: AUDIT PROJECT TERLEBIH DAHULU
+
+Sebelum menulis atau mengubah kode:
+
+1. Audit seluruh struktur proyek Trove.
+2. Identifikasi framework, bahasa pemrograman, routing, state management, komponen, sistem styling, dan pola arsitektur yang sedang digunakan.
+3. Pelajari desain global Trove, termasuk Neo-brutalism, warna, tipografi, border, shadow, spacing, tombol, navigasi, dan interaksi.
+4. Identifikasi bagaimana tool-tool yang sudah ada diintegrasikan.
+5. Periksa bagaimana sistem navigasi berpindah antarhalaman.
+6. Periksa konfigurasi deployment dan bagaimana frontend melakukan request API.
+7. Identifikasi potensi konflik dependency sebelum menambahkan library baru.
+
+JANGAN mengganti arsitektur utama Trove.
+
+World Geography harus menjadi tool terpisah dengan komponen, halaman, dan state yang terisolasi.
+
+Jangan menghapus, merombak, atau merusak fitur yang sudah ada.
+
+Jika ada bagian proyek yang belum jelas, lakukan investigasi terlebih dahulu daripada membuat asumsi.
+
+2. IDENTITAS TOOL
+
+Nama: World Geography
+
+Kategori: Geography / Exploration / Education
+
+Deskripsi:
+
+Explore the world through an interactive 3D globe. Discover countries, cities, territories, geographic boundaries, population, development indicators, and global geographic information.
+
+Konsep utama:
+
+- Interactive 3D Earth.
+- Global location search.
+- Country exploration.
+- City exploration.
+- Country information.
+- Geographic boundaries.
+- Statistical indicators.
+- Country comparison.
+- Interactive map.
+- Educational geography information.
+
+Tool harus terasa seperti produk eksplorasi geografis profesional, bukan halaman dashboard generik.
+
+3. API INTEGRATION
+
+Backend API sudah dibuat dan di-deploy secara terpisah.
+
+API BASE URL:
+
+https://trove-world-geography-api.vercel.app/
+
+Gunakan API tersebut sebagai sumber utama data geografis yang memang disediakan olehnya.
+
+Jangan membuat data geografis palsu atau hardcoded untuk menggantikan respons API.
+
+Endpoint yang tersedia
+
+GENERAL:
+
+GET /
+GET /api
+GET /api/health
+GET /api/sources
+
+COUNTRIES:
+
+GET /api/countries
+GET /api/countries?q=Indonesia
+GET /api/countries/search?q=Indonesia
+GET /api/countries/IDN
+GET /api/countries/compare?codes=IDN,JPN
+GET /api/regions
+
+INDICATORS:
+
+GET /api/indicators
+GET /api/indicators/IDN
+
+LOCATION SEARCH:
+
+GET /api/cities/search?q=Jakarta
+GET /api/geo/search?q=Tokyo
+GET /api/geo/resolve?q=Jakarta
+
+BOUNDARIES:
+
+GET /api/geo/boundaries/IDN
+
+Integrasi API wajib
+
+Buat satu lapisan API service khusus, jangan menyebarkan URL dan fetch logic secara acak di seluruh komponen.
+
+Contoh tanggung jawab service:
+
+- countryService
+- geographyService
+- locationSearchService
+- indicatorService
+- boundaryService
+
+Sesuaikan struktur folder dengan arsitektur asli Trove.
+
+Implementasikan:
+
+- Request timeout.
+- Loading states.
+- Error handling.
+- Empty states.
+- AbortController untuk request pencarian yang sudah tidak relevan.
+- Debouncing pada pencarian.
+- Cache client-side seperlunya.
+- Penanganan HTTP 400, 404, 429, dan 5xx.
+- Validasi bentuk respons JSON.
+- Retry yang terbatas untuk kegagalan sementara.
+- Jangan membuat request berulang tanpa kebutuhan.
+
+Jangan mengasumsikan setiap indikator selalu tersedia.
+
+Nilai null harus ditampilkan sebagai "Data unavailable", bukan 0.
+
+Selalu pertahankan tahun pengukuran indikator ketika tersedia.
+
+Sediakan atribusi sumber data yang benar.
+
+4. MAIN SCREEN — THE 3D EARTH EXPERIENCE
+
+Ini merupakan fitur paling penting.
+
+Saya ingin tampilan utama World Geography menampilkan sebuah globe Bumi 3D berukuran besar sebagai pusat visual halaman.
+
+Globe tidak boleh hanya berupa gambar statis.
+
+Gunakan teknologi WebGL yang sesuai, dengan rekomendasi utama:
+
+- Globe.gl
+- Three.js
+
+Periksa kompatibilitas dependency dengan proyek Trove sebelum instalasi.
+
+Jika proyek sudah memiliki library 3D yang sesuai, evaluasi apakah library tersebut dapat digunakan kembali.
+
+4.1 Visual Globe
+
+Globe harus memiliki:
+
+- Bentuk bumi 3D yang realistis.
+- Tekstur permukaan Bumi.
+- Permukaan daratan dan lautan yang jelas.
+- Atmosfer tipis jika performa memungkinkan.
+- Pencahayaan yang masuk akal.
+- Rotasi otomatis yang halus.
+- Responsif terhadap ukuran layar.
+- Interaksi drag untuk memutar globe.
+- Zoom yang nyaman.
+- Animasi kamera yang smooth.
+
+Utamakan kualitas visual dan performa.
+
+Jangan menggunakan animasi berat yang membuat halaman patah-patah.
+
+4.2 Automatic Rotation
+
+Saat halaman utama dibuka:
+
+- Globe langsung terlihat.
+- Globe berputar secara perlahan.
+- Rotasi berlangsung terus-menerus.
+- Pengguna bisa memutar globe secara manual.
+- Ketika pengguna sedang berinteraksi, jangan biarkan auto-rotation mengganggu kontrolnya.
+
+4.3 Search-triggered Globe Animation
+
+Ini merupakan interaksi wajib.
+
+Ketika pengguna mencari lokasi apa pun:
+
+1. Pengguna mengetik nama lokasi.
+2. Sistem menampilkan hasil pencarian yang relevan.
+3. Pengguna memilih hasil yang tepat.
+4. Globe meningkatkan kecepatan rotasinya untuk sesaat.
+5. Kamera globe bergerak secara smooth menuju koordinat lokasi tersebut.
+6. Kamera melakukan zoom ke tingkat yang sesuai.
+7. Lokasi yang dipilih ditandai dengan marker.
+8. Tampilkan nama lokasi.
+9. Setelah animasi selesai, rotasi kembali ke kecepatan normal.
+
+Gunakan koordinat latitude dan longitude dari respons API.
+
+Jangan menggunakan koordinat perkiraan atau koordinat hardcoded.
+
+Gunakan fitur pointOfView atau mekanisme kamera yang setara dari library globe yang digunakan.
+
+Pastikan animasi tidak saling bertabrakan ketika pengguna melakukan pencarian baru sebelum animasi sebelumnya selesai.
+
+Ketika lokasi baru dipilih, animasi sebelumnya harus dibatalkan atau digantikan secara aman.
+
+4.4 Marker
+
+Marker lokasi harus:
+
+- Mudah terlihat.
+- Memiliki animasi sederhana.
+- Menampilkan nama lokasi.
+- Dapat dipilih.
+- Tidak menutupi permukaan globe secara berlebihan.
+
+Jika memungkinkan, gunakan marker berbeda untuk:
+
+- City
+- Country
+- Selected location
+
+Jangan membuat marker acak tanpa data.
+
+5. GLOBAL SEARCH SYSTEM
+
+Buat sistem pencarian global yang dapat mencari berbagai lokasi di dunia.
+
+Contoh pencarian:
+
+- Jakarta
+- Tokyo
+- London
+- New York
+- Paris
+- Indonesia
+- Japan
+- California
+- Bavaria
+- São Paulo
+
+Gunakan:
+
+GET /api/geo/search?q={query}
+
+atau endpoint pencarian kota yang relevan.
+
+Gunakan respons API untuk mengisi daftar hasil.
+
+Search UI
+
+Search bar harus menjadi elemen penting di halaman utama.
+
+Fitur:
+
+- Autocomplete.
+- Debounce.
+- Loading indicator.
+- Hasil pencarian.
+- Nama lokasi.
+- Nama negara.
+- Administrasi wilayah jika tersedia.
+- Koordinat.
+- Informasi populasi jika tersedia.
+- Navigasi keyboard.
+- Empty state.
+- Error state.
+
+Pengguna harus bisa membedakan lokasi yang namanya sama berdasarkan negara atau administrasi wilayahnya.
+
+Jangan langsung memilih hasil pertama secara otomatis jika ada beberapa lokasi dengan nama sama.
+
+Ketika hasil dipilih, jalankan animasi globe menuju lokasi tersebut.
+
+6. COUNTRY EXPLORER
+
+Buat halaman atau panel khusus untuk menjelajahi negara.
+
+Gunakan:
+
+GET /api/countries
+
+GET /api/countries/:code
+
+GET /api/countries/search?q=
+
+GET /api/regions
+
+Informasi negara
+
+Tampilkan data yang benar-benar tersedia dari API:
+
+- Country name.
+- ISO country code.
+- Capital.
+- Region.
+- Income level.
+- Geographic coordinates.
+- Lending type.
+
+Jangan mengarang informasi tambahan.
+
+Jika ada informasi yang belum tersedia dari backend, jangan membuat nilai palsu.
+
+Country Explorer UI
+
+Sediakan:
+
+- Daftar negara.
+- Search negara.
+- Filter region.
+- Filter income level.
+- Pagination.
+- Country detail.
+- Tombol untuk memusatkan globe ke negara yang dipilih.
+
+Pastikan filter dan pagination benar-benar bekerja.
+
+7. COUNTRY DETAIL EXPERIENCE
+
+Ketika pengguna memilih suatu negara, tampilkan detail yang informatif.
+
+Gunakan endpoint:
+
+GET /api/countries/{code}
+
+Buat tampilan detail dengan beberapa bagian:
+
+A. OVERVIEW
+
+- Nama negara.
+- Kode negara.
+- Region.
+- Capital.
+- Income classification.
+- Koordinat.
+
+B. STATISTICS
+
+Tampilkan indikator yang tersedia:
+
+- Total population.
+- GDP.
+- GDP per capita.
+- Life expectancy.
+- Land area.
+- CO2 emissions per capita.
+- Urban population.
+- Adult literacy rate.
+
+Gunakan:
+
+GET /api/indicators/{code}
+
+Setiap statistik wajib mencantumkan tahun data jika tersedia.
+
+Gunakan format angka yang sesuai:
+
+- Population: pemisah ribuan.
+- GDP: mata uang USD.
+- GDP per capita: USD.
+- Land area: km².
+- Percentages: %.
+- Life expectancy: years.
+
+Jangan mencampur data dari tahun berbeda seolah-olah berasal dari tahun yang sama.
+
+C. GEOGRAPHY
+
+- Tampilkan posisi geografis.
+- Tampilkan batas negara jika tersedia.
+- Tampilkan lokasi negara pada globe.
+- Sediakan tombol untuk kembali ke globe utama.
+
+8. INTERACTIVE COUNTRY BOUNDARIES
+
+Gunakan endpoint:
+
+GET /api/geo/boundaries/{code}
+
+Respons menyediakan GeoJSON.
+
+Integrasikan GeoJSON dengan visualisasi globe jika didukung library.
+
+Ketika negara dipilih:
+
+- Tampilkan batas negara.
+- Highlight negara yang dipilih.
+- Gunakan warna yang tetap konsisten dengan tema Trove.
+- Jangan mengubah data koordinat.
+- Tangani MultiPolygon dan Polygon.
+- Tangani negara yang memiliki beberapa wilayah terpisah.
+- Berikan fallback jika boundary tidak tersedia.
+
+Jangan menganggap semua negara memiliki bentuk geometri sederhana.
+
+Pastikan boundary tidak menyebabkan rendering berat.
+
+Jika diperlukan, gunakan simplifikasi geometri yang aman dan tidak merusak bentuk secara signifikan.
+
+9. COUNTRY COMPARISON
+
+Buat fitur perbandingan maksimal lima negara.
+
+Endpoint:
+
+GET /api/countries/compare?codes=IDN,JPN
+
+Pengguna dapat memilih negara untuk dibandingkan.
+
+Tampilkan:
+
+- Nama negara.
+- Population.
+- GDP.
+- GDP per capita.
+- Life expectancy.
+- Land area.
+- CO2 emissions per capita.
+- Urban population.
+- Adult literacy rate.
+
+Buat tabel perbandingan yang mudah dibaca.
+
+Jika data tidak tersedia, tampilkan status unavailable.
+
+Jangan melakukan perbandingan yang menyesatkan akibat perbedaan tahun data.
+
+Jika tahun pengukuran berbeda, tampilkan tahun masing-masing.
+
+10. INTERACTIVE MAP
+
+Sediakan peta geografis 2D sebagai tampilan alternatif dari globe 3D.
+
+Evaluasi penggunaan Leaflet atau library lain yang kompatibel.
+
+Fitur:
+
+- Zoom.
+- Pan.
+- Marker.
+- Selected location.
+- Country boundaries.
+- Synchronization dengan pencarian.
+- Navigasi kembali ke globe.
+
+Jangan membuat peta yang hanya berupa gambar.
+
+Jika memakai tile provider eksternal, pastikan penggunaan mengikuti ketentuan provider.
+
+Jangan mengasumsikan tile provider gratis tanpa batas.
+
+11. ADDITIONAL INFORMATION ARCHITECTURE
+
+Atur konten menjadi beberapa bagian yang jelas:
+
+1. Explore — halaman utama globe.
+2. Countries — eksplorasi negara.
+3. Compare — perbandingan negara.
+4. Map — tampilan peta interaktif.
+5. About Data — sumber dan penjelasan data.
+
+Gunakan navigasi yang konsisten dengan sistem navigasi Trove.
+
+Jangan membuat terlalu banyak menu yang tidak diperlukan.
+
+Jangan memenuhi layar dengan kartu-kartu kecil tanpa hierarki informasi.
+
+12. DESIGN DIRECTION
+
+Ikuti sistem desain global Trove yang sudah ada.
+
+Neo-brutalism merupakan identitas desain utama Trove. Jangan menggantinya dengan template dashboard generik.
+
+Pertahankan:
+
+- Visual identity.
+- Typography.
+- Border treatment.
+- Shadow treatment.
+- Button styling.
+- Navigation behavior.
+- Color system.
+- Spacing system.
+
+Namun, World Geography boleh memiliki identitas visual geografis yang lebih kuat selama tetap konsisten dengan Trove.
+
+Arahan visual:
+
+- Globe menjadi focal point.
+- Informasi mudah dibaca.
+- Komposisi tidak terlalu padat.
+- Kontras visual kuat.
+- Layout responsif.
+- Animasi halus.
+- Micro-interaction yang bermakna.
+- Transisi halaman yang konsisten.
+- Loading state yang dirancang dengan baik.
+
+Hindari:
+
+- Generic AI dashboard.
+- Fake analytics.
+- Fake live data.
+- Tombol dekoratif.
+- Placeholder permanen.
+- Kartu berlebihan.
+- Animasi yang mengganggu.
+- UI yang terlalu ramai.
+
+Jika saya mengirimkan screenshot referensi setelah prompt ini, gunakan screenshot tersebut sebagai acuan visual utama untuk bagian yang relevan.
+
+13. RESPONSIVE DESIGN
+
+Pastikan seluruh tool berfungsi di:
+
+- Desktop.
+- Laptop.
+- Tablet.
+- Mobile.
+
+Pada layar kecil:
+
+- Globe harus tetap terlihat jelas.
+- Search bar harus mudah digunakan.
+- Detail negara tidak boleh terpotong.
+- Panel informasi dapat menggunakan bottom sheet atau layout adaptif.
+- Kontrol globe harus mudah dijangkau.
+- Jangan memaksakan layout desktop ke mobile.
+
+Perhatikan performa perangkat dengan GPU dan RAM terbatas.
+
+14. PERFORMANCE OPTIMIZATION
+
+Globe 3D berpotensi menjadi komponen paling berat.
+
+Optimalkan:
+
+- Lazy loading.
+- Texture resolution.
+- Render resolution.
+- Device pixel ratio.
+- Animation lifecycle.
+- Memory cleanup.
+- Component unmount cleanup.
+- Request cancellation.
+- Debouncing.
+- Data caching.
+- GeoJSON rendering.
+
+Jangan membuat beberapa instance globe tanpa kebutuhan.
+
+Jangan menjalankan animation loop yang terus hidup setelah halaman ditutup.
+
+Gunakan fallback visual jika WebGL tidak tersedia.
+
+Jangan mengorbankan fungsi utama hanya demi efek visual.
+
+15. ERROR HANDLING
+
+Semua fitur harus memiliki kondisi:
+
+- Loading.
+- Success.
+- Empty.
+- Error.
+- Retry.
+
+Jika API tidak tersedia:
+
+- Jangan membuat data palsu.
+- Tampilkan pesan error yang informatif.
+- Sediakan retry.
+- Jangan membuat seluruh halaman crash.
+
+Jika pencarian gagal, globe tetap dapat digunakan.
+
+Jika boundary gagal dimuat, informasi negara tetap dapat ditampilkan.
+
+Jika sebagian indikator tidak tersedia, indikator lainnya tetap tampil.
+
+16. TESTING DAN VALIDATION
+
+Setelah implementasi, lakukan pemeriksaan menyeluruh.
+
+A. API TESTING
+
+Uji endpoint:
+
+- /api/health
+- /api/countries?perPage=10
+- /api/countries/search?q=Indonesia
+- /api/countries/IDN
+- /api/countries/compare?codes=IDN,JPN
+- /api/regions
+- /api/indicators/IDN
+- /api/geo/search?q=Jakarta
+- /api/geo/resolve?q=Tokyo
+- /api/geo/boundaries/IDN
+
+Jangan menganggap endpoint berhasil hanya karena root API aktif.
+
+B. GLOBE TESTING
+
+- Globe tampil.
+- Globe berputar otomatis.
+- Drag berfungsi.
+- Zoom berfungsi.
+- Search memunculkan hasil.
+- Pemilihan lokasi mempercepat rotasi sementara.
+- Kamera mengarah ke koordinat yang benar.
+- Marker muncul.
+- Animasi kembali ke rotasi normal.
+- Pencarian berturut-turut tidak membuat animasi kacau.
+
+C. COUNTRY TESTING
+
+- Country list tampil.
+- Search bekerja.
+- Filter bekerja.
+- Detail negara tampil.
+- Indikator sesuai respons API.
+- Comparison bekerja.
+- Boundary dapat ditampilkan.
+
+D. REGRESSION TESTING
+
+- Semua tool Trove lama tetap berfungsi.
+- Navigasi utama tidak rusak.
+- Tidak ada konflik CSS.
+- Tidak ada konflik dependency.
+- Tidak ada error console yang kritis.
+- Tidak ada request yang berjalan tanpa henti.
+
+Jalankan build dan type checking yang tersedia pada proyek.
+
+Jangan menyatakan pengujian berhasil jika belum benar-benar dilakukan.
+
+17. FINAL IMPLEMENTATION REPORT
+
+Setelah implementasi selesai, berikan laporan:
+
+1. Struktur file yang dibuat.
+2. File yang diubah.
+3. Library baru yang dipasang.
+4. Endpoint API yang berhasil diuji.
+5. Fitur yang selesai.
+6. Fitur yang belum selesai.
+7. Hasil build.
+8. Hasil regression testing.
+9. Kendala yang ditemukan.
+10. Catatan deployment.
+
+Jika ada endpoint backend yang tidak bekerja, jelaskan endpoint dan respons error-nya. Jangan menyamarkan masalah tersebut.
+
+FINAL REQUIREMENT
+
+Prioritas tertinggi:
+
+1. Integrasi API yang benar.
+2. Globe 3D yang benar-benar interaktif.
+3. Search global yang akurat.
+4. Animasi kamera menuju lokasi hasil pencarian.
+5. Country explorer.
+6. Informasi negara dan indikator.
+7. Country boundaries.
+8. Comparison.
+9. Responsive design.
+10. Performance dan regression testing.
+
+Bangun World Geography sebagai tool yang benar-benar berfungsi, bukan sekadar mockup visual.
+
+Mulai dengan audit proyek, kemudian implementasikan secara bertahap tanpa merusak sistem Trove yang sudah ada.
+
+tools 3 :
+
+IMPLEMENTATION TASK — INTEGRATE WIKISCOPE INTO TROVE
+
+Halo Google AI Studio.
+
+Saya ingin menambahkan WikiScope sebagai salah satu tool utama di dalam website Trove, yaitu platform multifungsi yang sudah memiliki arsitektur, sistem navigasi, desain global, dan komponen UI sendiri.
+
+WikiScope adalah multilingual Wikimedia Knowledge Explorer yang mengintegrasikan Wikipedia, Wikimedia Commons, Wikidata, dan Wikimedia Analytics melalui backend API milik saya sendiri.
+
+Ini adalah implementasi fitur baru ke dalam proyek Trove yang sudah berjalan, BUKAN permintaan untuk membuat website baru.
+
+---
+
+1. BACKEND API
+
+Gunakan backend API production berikut:
+
+Base URL:
+https://trove-wikiscope-api-8237.vercel.app
+
+API ini sudah di-deploy melalui Vercel dan terhubung dengan repository GitHub:
+
+https://github.com/Haloha277/trove-wikiscope-api
+
+Tidak membutuhkan API key.
+
+Semua request harus diarahkan ke backend tersebut. Jangan mengakses Wikimedia secara langsung dari frontend jika endpoint backend sudah tersedia.
+
+Format respons sukses:
+
+{
+"ok": true,
+"data": {}
+}
+
+Format respons error:
+
+{
+"ok": false,
+"error": {
+"code": "NOT_FOUND",
+"message": "..."
+}
+}
+
+Selalu periksa HTTP status dan properti "ok" sebelum memproses data.
+
+Jangan menganggap semua HTTP 200 berarti data valid.
+
+2. FITUR UTAMA WIKISCOPE
+
+Bangun WikiScope sebagai knowledge explorer yang memiliki fitur berikut.
+
+A. Multilingual Search
+
+Endpoint:
+GET /api/languages
+
+GET /api/search?q=Indonesia&lang=id&limit=10
+
+Persyaratan:
+
+- Ambil daftar bahasa secara dinamis dari API.
+- Jangan membuat daftar bahasa secara hardcoded.
+- Sediakan language selector yang mudah digunakan.
+- Bahasa default boleh menggunakan English.
+- Pengguna dapat mengganti bahasa pencarian kapan saja.
+- Implementasikan debounce pada pencarian.
+- Tampilkan loading, empty state, dan error state.
+- Setiap hasil pencarian menampilkan judul, snippet, dan informasi yang tersedia.
+- Hasil pencarian dapat dibuka ke halaman artikel WikiScope.
+
+B. Article Explorer
+
+Endpoint:
+
+GET /api/articles/:lang/:title
+
+GET /api/articles/:lang/:title/summary
+
+GET /api/articles/:lang/:title/sections
+
+GET /api/articles/:lang/:title/related
+
+GET /api/articles/:lang/:title/categories
+
+GET /api/articles/:lang/:title/history
+
+GET /api/articles/:lang/:title/pageviews
+
+Bangun halaman pembaca artikel dengan:
+
+- Judul dan display title.
+- Ringkasan dan deskripsi.
+- Thumbnail atau gambar utama jika tersedia.
+- Konten artikel.
+- Table of contents berdasarkan sections.
+- Navigasi ke bagian artikel.
+- Kategori artikel.
+- Artikel terkait.
+- Riwayat perubahan artikel.
+- Statistik pageviews.
+- Tautan sumber Wikipedia.
+
+Gunakan endpoint summary untuk ringkasan cepat dan endpoint artikel lengkap untuk konten utama.
+
+Artikel lengkap mengembalikan HTML yang sudah disanitasi backend, dengan properti "htmlSanitized: true".
+
+Ketentuan rendering:
+
+- Render HTML artikel hanya jika "htmlSanitized === true".
+- Jangan pernah mengeksekusi script dari konten artikel.
+- Perhatikan bahwa beberapa URL gambar menggunakan format protocol-relative ("//...").
+- Beberapa link artikel menggunakan path relatif ("/wiki/...").
+- Normalisasi URL gambar menjadi HTTPS.
+- Arahkan link Wikipedia relatif ke domain Wikipedia berdasarkan bahasa artikel.
+- Jangan sampai link artikel justru membuka path "/wiki/..." pada domain Trove.
+- Pertahankan format tabel, gambar, heading, daftar, dan elemen artikel yang aman.
+- Pastikan konten artikel nyaman dibaca pada desktop dan mobile.
+
+Gunakan source URL yang disediakan API sebagai referensi sumber artikel.
+
+C. Wikimedia Commons Explorer
+
+Endpoint:
+
+GET /api/media/search?q=Earth&limit=10
+
+GET /api/media/:file/metadata
+
+Fitur:
+
+- Pencarian gambar dan media.
+- Grid hasil media.
+- Thumbnail dan preview.
+- Judul file.
+- Dimensi dan tipe media.
+- Informasi artist.
+- Lisensi.
+- License URL jika tersedia.
+- Attribution jika tersedia.
+- Deskripsi media.
+
+Sediakan detail media yang dapat dibuka dari hasil pencarian.
+
+PENTING:
+Jangan menghilangkan informasi lisensi dan atribusi. Jangan menganggap semua media bebas digunakan tanpa syarat.
+
+D. Wikidata Entity Explorer
+
+Endpoint:
+
+GET /api/entities/search?q=Albert%20Einstein&lang=en
+
+GET /api/entities/:qid
+
+GET /api/entities/:qid/relations
+
+Fitur:
+
+- Pencarian entitas.
+- Menampilkan label dan deskripsi.
+- Halaman detail entitas.
+- Menampilkan informasi entitas berdasarkan data API.
+- Menampilkan hubungan atau relasi ant entitas.
+- Menyediakan navigasi dari satu entitas ke entitas lain jika ID tersedia.
+
+Untuk relations, data berisi properti dan nilai berupa URI Wikidata.
+
+Jangan mengarang label atau deskripsi relasi. Jika ingin menampilkan nama properti atau entitas, gunakan data yang benar-benar tersedia atau tambahkan pemetaan yang tervalidasi.
+
+Jangan mengasumsikan struktur field detail entitas sebelum memeriksa respons endpoint aktual.
+
+E. Discovery
+
+Endpoint:
+
+GET /api/discover/random?lang=en
+
+GET /api/discover/featured?lang=en
+
+GET /api/trending?lang=en
+
+Fitur:
+
+- Random article.
+- Featured content.
+- Trending articles.
+- Navigasi langsung ke artikel.
+- Pilihan bahasa.
+
+Featured mengembalikan struktur data yang mencakup "tfa", "mostread", "image", dan "onthisday".
+
+Trending mengembalikan "language", "date", "total", dan "articles".
+
+Jangan membuat statistik palsu. Gunakan angka yang dikembalikan API.
+
+3. UI/UX DAN VISUAL DESIGN
+
+Trove sudah memiliki desain global sendiri.
+
+WAJIB mempertahankan identitas visual Trove.
+
+Karakter desain:
+
+- Neo-brutalist.
+- Modern dan profesional.
+- Kontras yang jelas.
+- Layout rapi dan terstruktur.
+- Tipografi kuat.
+- Komponen yang konsisten dengan tool Trove lainnya.
+- Responsif untuk desktop dan mobile.
+- Animasi halus dan tidak berlebihan.
+
+Jangan:
+
+- Mengubah desain global Trove.
+- Membuat sidebar baru jika Trove menggunakan navigasi lain.
+- Membuat desain generik seperti template dashboard AI.
+- Menambahkan fake statistics.
+- Menggunakan placeholder data sebagai hasil API.
+- Membuat tombol yang tidak memiliki fungsi.
+- Menambahkan komponen dekoratif yang tidak membantu penggunaan.
+
+Sebelum mengembangkan UI, pelajari terlebih dahulu:
+
+1. Struktur project.
+2. Routing dan navigasi.
+3. Design tokens.
+4. Komponen global.
+5. Pola halaman tool yang sudah ada.
+6. Cara Trove mengelola API dan state.
+7. Responsivitas dan sistem layout.
+
+WikiScope harus terasa sebagai bagian asli dari Trove, bukan aplikasi yang ditempelkan dari luar.
+
+4. INTERACTION DAN DATA HANDLING
+
+Implementasikan:
+
+- Loading state yang jelas.
+- Empty state yang informatif.
+- Error state yang dapat dipahami.
+- Retry ketika request gagal.
+- Debounce pencarian.
+- Abort request lama ketika query berubah.
+- URL encoding untuk judul artikel dan parameter.
+- Validasi input.
+- Caching frontend jika sesuai arsitektur yang sudah ada.
+- Pencegahan request berulang yang tidak diperlukan.
+
+Penanganan HTTP:
+
+- 400: input tidak valid.
+- 404: artikel, entitas, media, atau endpoint tidak ditemukan.
+- 429: rate limit.
+- 502: sumber data eksternal mengalami gangguan.
+
+Jangan menampilkan stack trace atau pesan teknis internal kepada pengguna.
+
+Perhatikan bahwa API menggunakan in-memory cache secara default. Jangan mengasumsikan cache dibagikan ke seluruh instance Vercel.
+
+Endpoint health:
+GET /api/health
+
+Status sumber eksternal "not_checked" berarti belum diperiksa secara aktif. Jangan menampilkannya sebagai layanan yang pasti tersedia.
+
+5. API INTEGRATION RULES
+
+Buat satu API service layer terpusat sesuai arsitektur Trove yang sudah ada.
+
+Jangan menyebarkan URL API secara acak ke seluruh komponen.
+
+Gunakan base URL:
+https://trove-wikiscope-api-8237.vercel.app
+
+Setiap request harus:
+
+- Menggunakan endpoint yang benar.
+- Menggunakan parameter sesuai dokumentasi.
+- Menangani JSON dengan benar.
+- Memeriksa status HTTP.
+- Menangani "ok: false".
+- Menangani data kosong.
+- Tidak mengasumsikan field opsional selalu tersedia.
+
+Jangan membuat endpoint baru yang tidak tersedia.
+
+Jangan mengubah backend API dari frontend.
+
+6. PERFORMANCE
+
+Pastikan:
+
+- Pencarian tidak mengirim request untuk setiap ketikan.
+- Tidak terjadi request duplikat tanpa alasan.
+- Gambar menggunakan ukuran yang sesuai.
+- Konten panjang tetap nyaman dibaca.
+- Komponen berat dimuat sesuai kebutuhan.
+- Navigasi artikel tidak menyebabkan seluruh aplikasi dirender ulang.
+- Tidak ada memory leak akibat request yang belum selesai.
+
+Pertahankan performa dan pola optimasi Trove yang sudah ada.
+
+7. TESTING DAN REGRESSION CHECK
+
+Setelah implementasi, lakukan pengujian nyata.
+
+Minimal uji:
+
+1. Memuat daftar bahasa.
+2. Mencari artikel dalam bahasa Inggris.
+3. Mencari artikel dalam bahasa Indonesia.
+4. Membuka ringkasan artikel.
+5. Membuka artikel lengkap.
+6. Navigasi melalui table of contents.
+7. Membuka artikel terkait.
+8. Menampilkan kategori dan riwayat.
+9. Menampilkan statistik pageviews.
+10. Mencari media Commons.
+11. Membuka metadata dan lisensi media.
+12. Mencari entitas Wikidata.
+13. Membuka detail entitas.
+14. Menampilkan relasi entitas.
+15. Random article.
+16. Featured content.
+17. Trending articles.
+18. Menguji pencarian kosong.
+19. Menguji artikel yang tidak ditemukan.
+20. Menguji koneksi API yang gagal.
+
+Periksa juga:
+
+- Tidak ada console error.
+- Tidak ada broken image yang tidak ditangani.
+- Tidak ada link yang salah domain.
+- Tidak ada tombol mati.
+- Tidak ada layout overflow pada mobile.
+- Tidak ada regresi pada tool Trove lain.
+
+Jangan mengklaim pengujian berhasil jika belum benar-benar dijalankan.
+
+8. WORKFLOW IMPLEMENTATION
+
+Ikuti urutan ini:
+
+PHASE 1 — PROJECT AUDIT
+Periksa arsitektur dan komponen Trove yang sudah ada. Identifikasi file yang perlu diubah.
+
+PHASE 2 — IMPLEMENTATION PLAN
+Tentukan halaman, komponen, service layer, state, dan alur navigasi WikiScope.
+
+PHASE 3 — IMPLEMENTATION
+Implementasikan fitur langsung ke project yang sudah ada. Pertahankan komponen global dan arsitektur sebelumnya.
+
+PHASE 4 — API INTEGRATION
+Hubungkan semua fitur ke API production yang disediakan. Tidak boleh menggunakan data dummy sebagai pengganti API.
+
+PHASE 5 — TESTING
+Jalankan seluruh pengujian fitur dan regression check.
+
+PHASE 6 — FINAL REVIEW
+Periksa kualitas UI, responsivitas, performa, aksesibilitas, dan konsistensi desain.
+
+9. OUTPUT DAN REPORT
+
+Setelah selesai, berikan laporan:
+
+- File yang dibuat.
+- File yang dimodifikasi.
+- Arsitektur integrasi.
+- Daftar endpoint yang berhasil digunakan.
+- Hasil pengujian setiap fitur.
+- Masalah yang ditemukan.
+- Masalah yang sudah diperbaiki.
+- Masalah yang belum terselesaikan.
+
+Jangan hanya membuat mockup atau tampilan statis.
+
+TARGET AKHIR:
+WikiScope harus menjadi tool yang benar-benar berfungsi di dalam Trove, dengan pencarian multilingual, pembaca artikel, media explorer, Wikidata explorer, dan discovery yang menggunakan data aktual dari backend API production.
+
+Mulai dengan mengaudit project Trove yang sedang terbuka. Jangan langsung menulis ulang aplikasi atau mengubah desain global sebelum memahami struktur yang sudah ada.
+
+tools 4 :
+
+INTEGRASI TOOL BARU: BIOSCOPE — COMPREHENSIVE BIOLOGY EXPLORER
+
+Halo! Saya ingin menambahkan satu tool baru bernama BioScope ke dalam website Trove, yaitu platform multifungsi yang sudah memiliki arsitektur, sistem navigasi, komponen UI, dan desain global tersendiri.
+
+Tugasmu adalah mengintegrasikan BioScope sebagai fitur yang benar-benar berfungsi, bukan sekadar membuat tampilan demo.
+
+1. ATURAN UTAMA — AUDIT SEBELUM MENGUBAH KODE
+
+Sebelum melakukan perubahan:
+
+1. Periksa keseluruhan struktur project Trove.
+2. Identifikasi framework, routing, komponen global, sistem navigasi, design tokens, dan pola integrasi tool yang sudah digunakan.
+3. Pelajari bagaimana tool-tool yang sudah ada mengambil data dari API.
+4. Identifikasi mekanisme loading, error handling, responsive layout, dan state management.
+5. Cari lokasi paling tepat untuk menambahkan BioScope.
+
+Jangan mengasumsikan struktur project.
+
+WAJIB:
+
+- Pertahankan arsitektur yang sudah ada.
+- Pertahankan desain global Neo-brutalist Trove.
+- Gunakan komponen dan utilitas yang sudah tersedia jika memungkinkan.
+- Jangan merombak halaman utama atau tool lain.
+- Jangan menghapus fitur yang sudah bekerja.
+- Jangan membuat sistem routing baru jika sistem yang sekarang sudah mencukupi.
+
+2. BACKEND RESMI
+
+Gunakan API production berikut:
+
+BASE URL:
+
+https://trove-bioscope-api.vercel.app
+
+Backend sudah dibuat secara terpisah, di GitHub, dan di-deploy melalui Vercel.
+
+Seluruh komunikasi dengan provider ilmiah harus melalui backend ini.
+
+Jangan:
+
+- Memanggil NCBI, Ensembl, UniProt, GBIF, iNaturalist, Europe PMC, atau PDBe langsung dari frontend.
+- Membuat API key baru.
+- Meminta konfigurasi Environment Variables.
+- Mengimplementasikan ulang backend.
+- Menggunakan data dummy atau mock data sebagai hasil pencarian.
+
+Semua endpoint menggunakan HTTP GET dan mengembalikan JSON dengan format:
+
+Success:
+{
+"ok": true,
+"data": {},
+"meta": {
+"source": "...",
+"retrievedAt": "..."
+}
+}
+
+Error:
+{
+"ok": false,
+"error": {
+"code": "...",
+"message": "..."
+},
+"meta": {}
+}
+
+Perhatikan bahwa "data" bisa berupa array maupun object, tergantung endpoint.
+
+3. FITUR DAN ENDPOINT
+
+Implementasikan seluruh fitur berikut.
+
+A. Gene Explorer — NCBI
+
+Pencarian gen:
+
+GET /api/genes/search?q=BRCA2&limit=10
+
+Detail gen:
+
+GET /api/genes/detail?id=672
+
+Tampilkan informasi yang benar-benar tersedia dari API, seperti:
+
+- Gene ID
+- Nama dan simbol gen
+- Deskripsi
+- Organisme
+- Informasi rekaman NCBI
+
+Jangan mengarang field yang tidak dikembalikan provider.
+
+B. Organism & Taxonomy Explorer — NCBI
+
+Pencarian organisme:
+
+GET /api/organisms/search?q=Homo%20sapiens&limit=10
+
+Detail taksonomi:
+
+GET /api/taxonomy/detail?id=9606
+
+Tampilkan informasi taksonomi yang tersedia, seperti:
+
+- Nama ilmiah
+- Taxonomy ID
+- Rank
+- Informasi klasifikasi yang tersedia
+- Deskripsi atau metadata jika tersedia
+
+C. Ensembl Genome Explorer
+
+Pencarian gen berdasarkan spesies dan simbol:
+
+GET /api/ensembl/lookup?species=homo_sapiens&symbol=BRCA2
+
+Pengambilan sequence:
+
+GET /api/ensembl/sequence?id=ENST00000288602
+
+Homology:
+
+GET /api/ensembl/homology?id=ENSG00000157764
+
+Tampilkan data genomik sesuai hasil provider.
+
+Untuk sequence DNA/RNA, buat tampilan yang mudah dibaca dengan:
+
+- Monospace font
+- Pembagian baris
+- Panjang sequence jika tersedia
+- ID referensi
+- Tombol salin sequence
+
+Jangan membuat sequence buatan.
+
+D. Protein Explorer — UniProt
+
+Pencarian protein:
+
+GET /api/proteins/search?q=insulin&limit=10
+
+Detail protein:
+
+GET /api/proteins/detail?accession=P01308
+
+Tampilkan data yang tersedia:
+
+- Accession
+- Protein ID
+- Protein name
+- Organism
+- Taxonomy ID
+- Length
+- Function
+
+Buat halaman detail yang informatif dan mudah dibaca.
+
+E. Protein Structure Explorer — PDBe
+
+Detail struktur:
+
+GET /api/structures/detail?pdbId=1cbs
+
+Tampilkan informasi struktur biomolekul berdasarkan hasil API.
+
+Jika data yang dikembalikan mendukung visualisasi struktur, integrasikan visualisasi yang sesuai. Jangan menampilkan visualisasi palsu atau struktur yang tidak berkaitan dengan hasil pencarian.
+
+F. Biodiversity Explorer — GBIF
+
+Pencarian spesies:
+
+GET /api/biodiversity/species?q=Panthera%20leo
+
+Pencarian occurrence:
+
+GET /api/biodiversity/occurrences?taxonKey=5219404&limit=10
+
+Tampilkan:
+
+- Scientific name
+- Taxonomic information
+- Event date
+- Country
+- Locality
+- Coordinates
+- Basis of record
+- Dataset information jika tersedia
+
+Jika koordinat tersedia, pertimbangkan peta untuk memvisualisasikan persebaran organisme.
+
+Jangan membuat lokasi atau koordinat palsu.
+
+Lisensi dan atribusi:
+Pertahankan informasi "license" dan "datasetKey" dari GBIF. Jangan menghapus atribusi data.
+
+G. Observation Explorer — iNaturalist
+
+Endpoint:
+
+GET /api/observations?q=red%20fox&limit=10
+
+Tampilkan:
+
+- Observation ID
+- Observed date
+- Species guess
+- Taxon
+- Common name
+- Place
+- Coordinates
+- User
+- Photo jika tersedia
+
+Foto harus mengikuti lisensi dan atribusi yang diberikan oleh iNaturalist.
+
+Jangan menganggap seluruh foto bebas digunakan.
+
+H. Scientific Literature Explorer — Europe PMC
+
+Endpoint:
+
+GET /api/literature/search?q=CRISPR&limit=10
+
+Tampilkan:
+
+- Article title
+- Authors
+- Journal
+- Publication date
+- DOI
+- PMID
+- PMCID
+- Open access status
+- Abstract
+- Link ke artikel asli jika tersedia
+
+Pastikan tautan eksternal menggunakan DOI atau URL artikel yang benar dari data provider.
+
+4. STRUKTUR PENGALAMAN PENGGUNA
+
+BioScope harus terasa seperti satu produk yang utuh, bukan kumpulan halaman API yang terpisah.
+
+Buat navigasi internal yang mencakup:
+
+1. Overview
+2. Genes
+3. Organisms
+4. Genome
+5. Proteins
+6. Structures
+7. Biodiversity
+8. Observations
+9. Literature
+
+Overview harus berisi:
+
+- Deskripsi singkat BioScope.
+- Penjelasan kategori eksplorasi biologi.
+- Kolom pencarian utama.
+- Akses cepat ke kategori.
+- Contoh query yang dapat digunakan.
+
+Jangan menampilkan statistik jumlah data, jumlah spesies, atau angka lainnya jika tidak benar-benar diperoleh dari API.
+
+5. DESAIN DAN UI
+
+Ikuti desain global Trove yang sudah ada.
+
+Arah desain:
+
+- Neo-brutalist.
+- Modern, tegas, dan profesional.
+- Kontras yang jelas.
+- Hierarki tipografi yang kuat.
+- Komponen yang konsisten dengan tool lain.
+- Responsif pada desktop dan mobile.
+- Animasi halus dan tidak mengganggu.
+- Ikon menggunakan Lucide yang sudah tersedia di project.
+
+Jangan mengganti desain global Trove.
+
+Jangan membuat sidebar baru jika sistem navigasi Trove menggunakan pola lain.
+
+Hindari:
+
+- Card berlebihan.
+- Placeholder yang terlihat seperti data sungguhan.
+- Grafik dekoratif tanpa data.
+- Tombol yang tidak memiliki fungsi.
+- UI yang hanya bagus di screenshot tetapi tidak berfungsi.
+
+6. API INTEGRATION ENGINEERING
+
+Buat satu lapisan API client khusus BioScope jika sesuai dengan arsitektur project.
+
+Persyaratan:
+
+- Gunakan BASE URL resmi.
+- Gunakan URLSearchParams atau mekanisme encoding yang benar.
+- Validasi input sebelum request.
+- Terapkan loading state.
+- Terapkan empty state.
+- Tangani error dari backend.
+- Tangani timeout dan kegagalan jaringan.
+- Cegah request lama menimpa hasil pencarian terbaru.
+- Gunakan debounce untuk pencarian yang sesuai.
+- Gunakan AbortController jika cocok dengan HTTP client project.
+- Hindari request duplikat yang tidak diperlukan.
+- Jangan mengasumsikan seluruh provider memiliki format data identik.
+
+Jangan mengirim request jika parameter wajib belum tersedia.
+
+Contoh:
+
+- Gene search membutuhkan "q".
+- Protein detail membutuhkan "accession".
+- Structure detail membutuhkan "pdbId".
+- GBIF occurrence membutuhkan "taxonKey".
+- Ensembl lookup membutuhkan "species" dan "symbol".
+
+Batasi jumlah hasil sesuai kemampuan backend. Parameter "limit" maksimal 25.
+
+7. DATA INTEGRITY DAN SUMBER
+
+Setiap hasil harus tetap memiliki identitas sumber.
+
+Gunakan metadata "meta.source" dan "meta.retrievedAt" dari backend.
+
+Jika menampilkan hasil dari provider berbeda:
+
+- Jangan menggabungkan data tanpa mempertahankan asal sumbernya.
+- Jangan mengubah ID referensi.
+- Jangan menghapus lisensi.
+- Jangan menyamakan data observasi dengan data taksonomi.
+- Jangan menyimpulkan sesuatu yang tidak dinyatakan oleh sumber.
+
+Tambahkan indikator sumber data yang jelas pada tampilan hasil.
+
+BioScope merupakan alat eksplorasi dan pembelajaran ilmiah, bukan alat diagnosis medis.
+
+8. PERFORMANCE
+
+Pastikan:
+
+- Pencarian tidak membuat UI freeze.
+- Komponen hasil yang besar dirender secara efisien.
+- Sequence panjang tidak merusak layout.
+- Hasil literatur dan biodiversity dapat dibaca pada layar mobile.
+- Gambar menggunakan loading dan fallback yang tepat.
+- Tidak ada request API otomatis yang berlebihan saat halaman pertama kali dibuka.
+
+Jangan mengambil semua data dari seluruh provider sekaligus hanya untuk mengisi Overview.
+
+9. TESTING DAN REGRESSION
+
+Setelah implementasi:
+
+1. Uji semua kategori BioScope.
+2. Uji semua endpoint yang digunakan.
+3. Uji pencarian dengan hasil ditemukan.
+4. Uji pencarian tanpa hasil.
+5. Uji parameter kosong atau tidak valid.
+6. Uji error provider.
+7. Uji loading state.
+8. Uji responsive mobile dan desktop.
+9. Uji tombol salin sequence.
+10. Uji tautan artikel.
+11. Uji atribusi dan lisensi foto.
+12. Pastikan tidak ada data dummy.
+
+Lakukan regression testing pada tool-tool Trove yang sudah ada.
+
+Jangan mengubah atau merusak:
+
+- Routing lama.
+- Navigasi global.
+- Komponen bersama.
+- Design tokens.
+- Fitur tool lain.
+- Sistem state global.
+
+Jika menemukan masalah pada fitur lama, dokumentasikan terlebih dahulu dan jangan melakukan refactor besar tanpa alasan teknis.
+
+10. OUTPUT AKHIR
+
+Setelah selesai, berikan laporan:
+
+A. Implementasi
+
+- File yang dibuat.
+- File yang diubah.
+- Komponen yang ditambahkan.
+- Sistem API client yang digunakan.
+
+B. API Integration
+
+- Daftar endpoint yang benar-benar digunakan.
+- Status pengujian masing-masing endpoint.
+- Provider yang berhasil diintegrasikan.
+
+C. UI
+
+- Halaman dan kategori yang sudah dibuat.
+- Responsive status.
+- Loading, error, dan empty state.
+
+D. Regression
+
+- Tool lama yang diuji.
+- Hasil regression testing.
+- Masalah yang ditemukan.
+
+E. Known Issues
+
+Cantumkan semua masalah yang belum selesai secara jujur.
+
+Jangan mengklaim suatu fitur selesai jika belum diuji.
+
+TARGET AKHIR: BioScope menjadi tool eksplorasi biologi yang benar-benar berfungsi di dalam Trove, terintegrasi dengan backend production milik kita sendiri, tanpa merusak arsitektur dan fitur Trove yang sudah ada.
+
+tools 5 :
+
+TROVE — SOLAR SYSTEM EXPLORER
+
+Full 3D Interactive Astronomy Experience — Frontend Implementation
+
+You are working inside the EXISTING Trove application codebase.
+
+Your task is to implement a complete, production-quality Solar System Explorer as a new functional tool inside Trove.
+
+This is not a standalone demo, not a mockup, and not a separate website.
+
+You must inspect the existing application architecture, identify its routing, components, state management, design system, dependencies, and existing tool integration patterns BEFORE making changes.
+
+Then implement the feature directly into the existing project.
+
+---
+
+1. CORE OBJECTIVE
+
+Build an immersive, interactive, high-quality 3D Solar System Explorer.
+
+The experience should feel like a modern astronomical observatory combined with an experimental science laboratory.
+
+Users must be able to:
+
+- Explore the Sun and all eight planets in a 3D environment.
+- Rotate, zoom, pan, and navigate the solar system.
+- Select individual planets by clicking them.
+- Smoothly focus the camera on a selected planet.
+- Open a detailed planet information panel.
+- Search for planets and astronomical objects.
+- Change the observation date.
+- Observe planetary position changes.
+- Compare planetary characteristics.
+- Open an Experimental Lab.
+- Explore asteroid and comet information from the connected API.
+
+The result must be visually impressive, but scientific accuracy and functional reliability take priority over visual effects.
+
+2. NON-NEGOTIABLE EXISTING PROJECT RULES
+
+1. Preserve the existing Trove architecture.
+2. Preserve all existing tools and routes.
+3. Preserve the global Neo-brutalist design language.
+4. Do not replace the entire application.
+5. Do not remove existing functionality.
+6. Do not introduce fake statistics or fabricated scientific data.
+7. Do not create buttons that do nothing.
+8. Do not use placeholder API responses as real data.
+9. Do not create duplicate navigation systems.
+10. Do not expose secrets or API keys.
+11. Do not silently swallow API errors.
+12. Do not claim that a feature works unless it has actually been implemented and tested.
+
+Inspect existing components and reuse them where appropriate.
+
+3. VISUAL DIRECTION
+
+Create a premium dark astronomical interface.
+
+Visual characteristics:
+
+- Deep black and dark navy backgrounds.
+- Subtle blue atmospheric lighting.
+- High-quality planetary textures.
+- Realistic lighting and shadows.
+- Carefully controlled bloom.
+- Thin orbital guides.
+- Fine astronomical labels.
+- Premium glass-like information surfaces.
+- Strong Neo-brutalist typography and visual hierarchy.
+- Clean spacing and consistent alignment.
+- Smooth camera transitions.
+- Restrained animations.
+
+Avoid:
+
+- Generic AI dashboard aesthetics.
+- Excessive gradients.
+- Excessive glowing borders.
+- Overloaded cards.
+- Huge unnecessary sidebars.
+- Fake scientific readouts.
+- Excessive animations that hurt performance.
+
+The 3D scene must be the main visual focus.
+
+4. 3D ENGINE
+
+Use Three.js for the main 3D rendering engine.
+
+Before installing anything, inspect the existing dependencies.
+
+If Three.js already exists, reuse it.
+
+If the project uses React Three Fiber, reuse the existing integration rather than creating a competing rendering architecture.
+
+Implement:
+
+- Perspective camera.
+- WebGL renderer.
+- OrbitControls.
+- Scene lighting.
+- Sun illumination.
+- Planet meshes.
+- Planet textures.
+- Planet rotation.
+- Orbital visualization.
+- Background star field.
+- Selection indicators.
+- Smooth camera transitions.
+- Responsive canvas sizing.
+
+Use realistic planetary texture assets from reputable public sources where licensing permits.
+
+Do not use random textures that misrepresent the planets.
+
+If a texture cannot be loaded, use a clearly identifiable fallback material rather than a broken object.
+
+All textures and external assets must have proper loading and error states.
+
+5. SOLAR SYSTEM SCENE
+
+Display:
+
+- Sun
+- Mercury
+- Venus
+- Earth
+- Mars
+- Jupiter
+- Saturn
+- Uranus
+- Neptune
+
+Each planet must:
+
+- Have an identifiable appearance.
+- Have its own visual material.
+- Rotate around its own axis.
+- Have an orbital guide.
+- Have a selectable hit area.
+- Display a name label when appropriate.
+- Respond to pointer interaction.
+
+Saturn must have a recognizable ring system.
+
+The Sun must provide the main illumination for the scene.
+
+Use a star field as the background.
+
+IMPORTANT SCIENTIFIC VISUALIZATION RULE:
+
+Real solar-system distances and planetary sizes cannot both be displayed conveniently at their actual scale.
+
+Use an explicitly documented visualization scale.
+
+Keep the actual scientific values separate from the display scale.
+
+Never imply that the rendered sizes and distances are physically to scale if they are not.
+
+Use actual position data from the backend when available.
+
+Do not invent precision orbital paths.
+
+If orbital paths are simplified for visualization, clearly label them as approximate guides.
+
+6. PLANET INTERACTION
+
+When a user clicks a planet:
+
+1. Detect the selected planet.
+2. Highlight the selected object.
+3. Smoothly move the camera toward it.
+4. Adjust the camera distance.
+5. Open a Planet Inspector panel.
+6. Load the planet's actual information from the API.
+7. Display a loading state while data is being retrieved.
+8. Handle missing data gracefully.
+
+The panel must include available values:
+
+- Planet name.
+- Planet type.
+- Radius.
+- Mass.
+- Gravity.
+- Rotation period.
+- Orbital period.
+- Albedo.
+- Description.
+
+Use appropriate scientific units.
+
+Do not invent missing properties.
+
+The panel must have a close action and a clear way to return to the complete solar-system view.
+
+Clicking outside the selected planet must not accidentally trigger multiple selections.
+
+7. PLANET INSPECTOR UI
+
+Create a polished information panel.
+
+Suggested sections:
+
+OVERVIEW
+
+- Name
+- Planet category
+- Description
+
+PHYSICAL PROPERTIES
+
+- Radius (km)
+- Mass (kg)
+- Gravity (m/s²)
+- Albedo
+
+ORBIT AND ROTATION
+
+- Orbital period (Earth days)
+- Rotation period (hours)
+- Current distance from Sun (AU and km), when available
+
+EXPLORATION
+
+- Focus camera
+- Compare planet
+- Open experiments
+- Return to solar-system overview
+
+Display values using appropriate scientific notation when necessary.
+
+Do not display unavailable values as zero.
+
+8. SEARCH AND TARGET NAVIGATION
+
+Add a functional search interface.
+
+Users should be able to search for:
+
+- Mercury
+- Venus
+- Earth
+- Mars
+- Jupiter
+- Saturn
+- Uranus
+- Neptune
+- Asteroids
+- Comets
+
+When a planet is searched:
+
+1. Identify the matching object.
+2. Accelerate the main globe/solar-system transition animation.
+3. Move the camera toward the selected target.
+4. Highlight the object.
+5. Open its information panel.
+
+When an asteroid or comet is searched:
+
+- Query the real SBDB API.
+- Show the returned object information.
+- Do not pretend that an asteroid is one of the eight planetary meshes.
+- If no 3D location is available, show its data in an object-detail panel without inventing a spatial position.
+
+Include search suggestions, empty states, and API error handling.
+
+9. EXPERIMENTAL LAB
+
+This is one of the most important features.
+
+Build a dedicated Experimental Lab accessible from the main Solar System Explorer interface.
+
+The lab must provide working interactive experiments.
+
+Experiment A — Planet Comparison
+
+Allow users to select two planets and compare:
+
+- Radius
+- Mass
+- Gravity
+- Rotation period
+- Orbital period
+- Distance from the Sun
+
+Use actual API values.
+
+Display the comparison using readable charts or proportional visualizations.
+
+Experiment B — Size Explorer
+
+Allow users to select a planet and compare its diameter against another planet.
+
+Use actual radius data.
+
+The visualization must communicate the scale relationship accurately.
+
+Experiment C — Gravity Explorer
+
+Allow users to select a planet and inspect its surface gravity.
+
+Display the selected planet's actual gravity.
+
+If showing a hypothetical weight comparison, label it as a calculation based on surface gravity, not a direct measurement of the user's physical condition.
+
+Experiment D — Orbital Time Lab
+
+Allow users to change the observation date.
+
+Display the planetary configuration for the selected date.
+
+Provide:
+
+- Date picker.
+- Previous date.
+- Next date.
+- Play/pause.
+- Simulation speed controls.
+- Reset to current date.
+
+Use the positions API to retrieve positions.
+
+Do not simulate scientific values with arbitrary random numbers.
+
+Experiment E — Distance Explorer
+
+Show how far planets are from the Sun.
+
+Display AU and km.
+
+Allow users to select a planet and focus the camera on it.
+
+Every experiment must have a clear explanation of what is being measured.
+
+10. ASTEROID AND COMET EXPLORER
+
+Create a separate section inside the explorer for small-body discovery.
+
+Use the real NASA/JPL SBDB API.
+
+Support:
+
+- Searching asteroids and comets.
+- Viewing returned object details.
+- Displaying available orbital characteristics.
+- Identifying Near-Earth Objects when the API provides that classification.
+
+Do not fabricate object locations or impact predictions.
+
+Display the source as NASA/JPL SBDB.
+
+11. BACKEND INTEGRATION
+
+Use this production API as the source of astronomical data:
+
+BASE URL:
+https://trove-solar-system-api.vercel.app
+
+Available endpoints:
+
+GET /api/health
+
+GET /api/bodies
+
+GET /api/bodies/detail?slug=mars
+
+GET /api/positions?date=2026-12-10
+
+GET /api/ephemeris?target=499&start=2026-12-10&stop=2026-12-11
+
+GET /api/small-bodies/search?q=Apophis
+
+GET /api/small-bodies/detail?designation=99942
+
+GET /api/small-bodies/query?neo=1&limit=10
+
+Use the endpoints according to their actual response structures.
+
+The API uses JSON responses.
+
+Successful responses generally include "ok: true".
+
+Error responses include "ok: false" and an error object.
+
+Do not assume every endpoint has the same data structure.
+
+Inspect and handle the real response structure.
+
+API INTEGRATION RULES:
+
+- Fetch planetary reference data from /api/bodies.
+- Fetch selected planet details from /api/bodies/detail.
+- Fetch date-specific positions from /api/positions.
+- Use Horizons for precision ephemeris when needed.
+- Use SBDB for asteroid and comet information.
+- Cache data sensibly.
+- Avoid unnecessary repeated requests.
+- Debounce search input.
+- Handle network errors.
+- Provide loading, success, empty, and error states.
+- Never silently substitute fake data.
+
+For positions, use the returned xAu, yAu, zAu and distance values.
+
+Remember that these are heliocentric positions in the J2000 ecliptic reference frame.
+
+For precision astronomy, use the Horizons endpoint rather than presenting the approximate model as exact.
+
+12. TIME SIMULATION
+
+Create an interactive time-control panel.
+
+The user must be able to:
+
+- Select an observation date.
+- Move forward and backward in time.
+- Pause and resume.
+- Change simulation speed.
+- Reset to the current date.
+
+When the date changes:
+
+1. Request new positions from the API.
+2. Update planetary positions.
+3. Animate transitions smoothly.
+4. Keep the scene responsive.
+5. Avoid excessive API calls.
+
+Do not call the API on every animation frame.
+
+Use a controlled update interval, caching, and interpolation between received position samples where appropriate.
+
+Clearly distinguish simulation time from real-world time.
+
+13. MAIN INTERFACE LAYOUT
+
+Desktop:
+
+- Large central 3D solar-system canvas.
+- Compact top navigation and search.
+- Contextual planet inspector.
+- Bottom time-control strip.
+- Experimental Lab access.
+- Minimal status indicators.
+
+Mobile:
+
+- Full-width 3D scene.
+- Touch-friendly selection.
+- Responsive bottom information sheet.
+- Compact search.
+- Easy-to-access experiment controls.
+- No horizontal overflow.
+
+Do not force a desktop sidebar onto mobile.
+
+All interactive controls must have comfortable touch targets.
+
+14. PERFORMANCE
+
+The application must remain usable on mid-range mobile devices.
+
+Implement:
+
+- Efficient geometry.
+- Texture optimization.
+- Lazy loading.
+- Proper resource disposal.
+- Animation-frame cleanup.
+- Responsive rendering resolution.
+- Reduced motion support.
+- Graceful fallback when WebGL is unavailable.
+
+Avoid unnecessary React re-renders during every frame.
+
+Do not load enormous textures unnecessarily.
+
+Keep the scene smooth without sacrificing basic usability.
+
+15. ACCESSIBILITY
+
+Provide:
+
+- Keyboard-accessible navigation.
+- Visible focus indicators.
+- Accessible labels.
+- Adequate contrast.
+- Reduced-motion support.
+- Non-3D alternatives for important planet information.
+
+The 3D scene must not be the only way to access scientific information.
+
+16. IMPLEMENTATION WORKFLOW
+
+Follow this sequence:
+
+PHASE A — CODEBASE AUDIT
+
+- Inspect the existing Trove project.
+- Identify its framework and architecture.
+- Locate the tool registry and navigation.
+- Identify the correct integration point.
+- Inspect dependencies.
+- Identify potential conflicts.
+
+PHASE B — 3D FOUNDATION
+
+- Integrate Three.js.
+- Create the solar-system scene.
+- Implement planets, lighting, camera, and controls.
+- Implement responsive rendering.
+
+PHASE C — FUNCTIONAL INTERACTION
+
+- Add planet selection.
+- Add camera focusing.
+- Add the information inspector.
+- Add search and target navigation.
+
+PHASE D — DATA INTEGRATION
+
+- Connect the production API.
+- Implement loading and error states.
+- Implement planetary positions.
+- Integrate Horizons and SBDB.
+
+PHASE E — EXPERIMENTAL LAB
+
+- Build planet comparison.
+- Build size comparison.
+- Build gravity explorer.
+- Build orbital time controls.
+- Build distance explorer.
+
+PHASE F — QUALITY ASSURANCE
+
+- Run the project's existing tests.
+- Run type checking and linting where available.
+- Test all API requests.
+- Test planet selection.
+- Test camera controls.
+- Test time changes.
+- Test the Experimental Lab.
+- Test mobile layout.
+- Test WebGL fallback.
+- Inspect browser console errors.
+- Verify existing Trove tools still work.
+
+17. ACCEPTANCE CRITERIA
+
+Do not consider this implementation complete until:
+
+[ ] The feature is integrated into the existing Trove application.
+
+[ ] The Sun and eight planets render in 3D.
+
+[ ] Users can rotate, zoom, and pan.
+
+[ ] Clicking a planet opens its real information.
+
+[ ] Camera focus transitions work.
+
+[ ] Search works.
+
+[ ] Planet positions come from the production API.
+
+[ ] Date changes update planetary positions.
+
+[ ] Experimental Lab works.
+
+[ ] Planet comparisons use actual data.
+
+[ ] Asteroid and comet searches work.
+
+[ ] Loading and error states work.
+
+[ ] Mobile layout is usable.
+
+[ ] No fake statistics are displayed.
+
+[ ] No dead buttons remain.
+
+[ ] Existing Trove tools continue to work.
+
+[ ] No critical browser console errors remain.
+
+18. FINAL RESPONSE FORMAT
+
+After implementation, provide:
+
+1. Summary of files created or modified.
+2. Description of the 3D scene.
+3. Features implemented.
+4. API endpoints integrated.
+5. Tests actually executed.
+6. Test results.
+7. Known limitations.
+8. Features that remain incomplete.
+
+Be completely honest about what was implemented and verified.
+
+Do not merely describe the implementation plan.
+
+Inspect the existing codebase and start implementing the feature now.
+
+FINAL PRIORITY: Build a genuinely interactive, beautiful, scientifically responsible 3D Solar System Explorer inside Trove — not a static illustration or a superficial dashboard.
