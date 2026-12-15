@@ -76,12 +76,20 @@ export function parseLrc(lrcText) {
   /** @type {Array<{ time: number, text: string }>} */
   const parsed = [];
   const tagRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const metaOrSectionRegex = /^\[(ar|ti|al|au|by|offset|re|ve|length|verse|chorus|intro|outro|bridge|pre-chorus|post-chorus|hook|refrain|instrumental)(?::[^\]]*)?\]$/i;
+  const inlineSectionRegex = /\[(verse|chorus|intro|outro|bridge|pre-chorus|post-chorus|hook|refrain)(?:\s+\d+)?\]/gi;
 
   for (const rawLine of lines) {
-    const matches = [...rawLine.matchAll(tagRegex)];
+    const trimmedRaw = rawLine.trim();
+    if (!trimmedRaw || metaOrSectionRegex.test(trimmedRaw)) continue;
+    const matches = [...trimmedRaw.matchAll(tagRegex)];
     if (matches.length === 0) continue;
-    const text = rawLine.replace(tagRegex, '').trim();
-    if (!text) continue;
+    const text = trimmedRaw
+      .replace(tagRegex, '')
+      .replace(inlineSectionRegex, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text || /^\[.*\]$/.test(text)) continue;
 
     for (const m of matches) {
       const min = Number(m[1]) || 0;
@@ -97,6 +105,27 @@ export function parseLrc(lrcText) {
 
   parsed.sort((a, b) => a.time - b.time);
   return parsed;
+}
+
+/**
+ * Buat perkiraan timestamp LRC dari lirik polos agar tetap dapat berjalan otomatis per baris.
+ * @param {string[]} plainLines
+ * @param {number} durationSeconds
+ * @returns {Array<{ time: number, text: string }>}
+ */
+export function buildTimedLinesFromPlain(plainLines, durationSeconds = 180) {
+  const clean = (Array.isArray(plainLines) ? plainLines : [])
+    .map((l) => String(l || '').replace(/^\[[^\]]+\]\s*$/, '').trim())
+    .filter(Boolean);
+  if (clean.length === 0) return [];
+  const totalDur = Math.max(30, Number(durationSeconds) || clean.length * 3.2);
+  const startLead = Math.min(4, totalDur * 0.04);
+  const usable = Math.max(20, totalDur - startLead * 1.5);
+  const step = usable / clean.length;
+  return clean.map((text, idx) => ({
+    time: Number((startLead + idx * step).toFixed(2)),
+    text,
+  }));
 }
 
 /**
@@ -294,12 +323,11 @@ export async function fetchLyricsForTrack(track, { signal, bypassCache = false }
   for (const provider of providers) {
     try {
       const res = await provider.fetchLyrics(track, { signal });
-      if (res && res.status && res.status !== 'unavailable') {
+      if (res && res.status && res.status !== 'unavailable' && res.status !== 'error') {
         lyricsCache.set(track.videoId, res);
         return res;
       }
       if (res && res.status === 'unavailable') {
-        lyricsCache.set(track.videoId, res);
         return res;
       }
     } catch (err) {

@@ -27,6 +27,8 @@
   --pop-lime: #a3e635;
   --pop-butter: #ffe082;
   --pop-slate: #a1a1aa;
+  --pop-blue: #2563eb;
+  --pop-blue-soft: #dbeafe;
 
   /* Semantic States */
   --state-error-bg: #fff1f2;
@@ -47,6 +49,7 @@
   --border-ink: #e5e1d5;
   --shadow-ink: #070709;
   --shadow-soft: rgba(0, 0, 0, 0.36);
+  --pop-blue-soft: #172554;
 
   --state-error-bg: #3b151e;
   --state-error-border: #fb7185;
@@ -300,6 +303,7 @@
 .accent-lime { background-color: var(--pop-lime); }
 .accent-violet { background-color: var(--pop-violet); }
 .accent-slate { background-color: var(--pop-slate); }
+.accent-blue { background-color: var(--pop-blue); color: #ffffff !important; }
 
 /* --------------------------------------------------------------------------
    Animations, Shimmer Skeletons & Smooth Toast
@@ -1125,4 +1129,87 @@
     transition: none !important;
   }
 }
+
+/* KOMIKU & ANIME STUDIO shared Neo-brutalist blue highlights & reader surface */
+.trove-btn-blue {
+  background-color: var(--pop-blue);
+  color: #ffffff;
+}
+.trove-btn-blue:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+.trove-media-cover {
+  background-color: var(--bg-surface-muted);
+  position: relative;
+  overflow: hidden;
+}
+
+.trove-komiku-reader-stage {
+  background-color: #0b0d12;
+  color: #f4f4f5;
+  border: 2px solid var(--border-ink);
+  box-shadow: 0 14px 30px -12px var(--shadow-soft), 4px 4px 0 0 var(--shadow-ink);
+}
+
+.trove-thumb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 32px;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.65rem;
+  border: 2px solid var(--border-ink);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.trove-thumb-btn:hover {
+  transform: translateY(-1px);
+  background-color: var(--bg-surface-muted);
+}
+
+.trove-thumb-btn[data-liked="true"] {
+  background-color: var(--pop-yellow);
+  color: #111111;
+}
+
+.trove-anime-hero {
+  position: relative;
+  background-color: #090b10;
+  color: #f8fafc;
+  border: 2px solid var(--border-ink);
+  box-shadow: 5px 5px 0 0 var(--shadow-ink);
+  overflow: hidden;
+}
+
+.trove-anime-hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.5rem;
+  background-color: rgba(15, 23, 42, 0.85);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  color: #f1f5f9;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.trove-anime-cta-primary {
+  background-color: var(--pop-blue);
+  color: #ffffff;
+  border: 2px solid var(--border-ink);
+  box-shadow: 3px 3px 0 0 var(--shadow-ink);
+}
+.trove-anime-cta-primary:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+
 

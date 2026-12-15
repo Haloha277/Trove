@@ -1,34 +1,29 @@
 /**
- * Trove Roadmap — Live API Client
- * Sumber tunggal: https://trove-roadmap.vercel.app/api/roadmaps
+ * Trove Roadmap — Live API Client + Catalog Enricher
+ * Sumber live utama: https://trove-roadmap.vercel.app/api/roadmaps
  */
+import { mergeAndEnrichCatalog } from './content-engine.js';
 
 export const ROADMAP_API_URL = 'https://trove-roadmap.vercel.app/api/roadmaps';
-const TIMEOUT_MS = 16000;
+const TIMEOUT_MS = 14000;
 const CACHE_TTL_MS = 300000; // 5 menit
 
 /** @type {{ expiresAt: number, data: any } | null} */
 let cachedCatalog = null;
 
-function mapHttpError(status) {
-  if (status === 404) return 'Endpoint katalog roadmap tidak ditemukan (HTTP 404).';
-  if (status === 429) return 'Terlalu banyak permintaan ke server roadmap (HTTP 429). Coba beberapa saat lagi.';
-  if (status >= 500) return `Server katalog roadmap sedang mengalami gangguan (HTTP ${status}).`;
-  return `Gagal memuat data roadmap (HTTP ${status}).`;
-}
+const BASE_CATEGORIES_FALLBACK = [
+  { id: 'programming-technology', name: 'Programming & Technology' },
+  { id: 'science-mathematics', name: 'Science & Mathematics' },
+  { id: 'languages', name: 'Languages' },
+  { id: 'design-creativity', name: 'Design & Creativity' },
+  { id: 'business-economics', name: 'Business & Economics' },
+  { id: 'humanities-social-sciences', name: 'Humanities & Social Sciences' },
+  { id: 'engineering-applied-skills', name: 'Engineering & Applied Skills' },
+];
 
 /**
- * @param {{ force?: boolean, signal?: AbortSignal }} [options]
- * @returns {Promise<{
- *   schemaVersion?: string,
- *   catalogVersion?: string,
- *   title: string,
- *   description: string,
- *   locale?: string,
- *   lastReviewed?: string,
- *   categories: Array<{ id: string, name: string, description?: string }>,
- *   roadmaps: Array<any>
- * }>}
+ * Mengambil katalog dari API Trove Roadmap lalu menggabungkannya dengan
+ * perluasan bidang, materi per level, tahap Perdalam, ringkasan, contoh, & kuis.
  */
 export async function fetchRoadmaps({ force = false, signal } = {}) {
   if (!force && cachedCatalog && Date.now() < cachedCatalog.expiresAt) {
@@ -48,27 +43,37 @@ export async function fetchRoadmaps({ force = false, signal } = {}) {
     });
 
     const json = await res.json().catch(() => null);
-    if (!res.ok) {
-      throw new Error(mapHttpError(res.status));
+    if (!res.ok || !json || !Array.isArray(json.categories) || !Array.isArray(json.roadmaps)) {
+      throw new Error(`HTTP ${res.status}`);
     }
 
-    if (!json || !Array.isArray(json.categories) || !Array.isArray(json.roadmaps)) {
-      throw new Error('Format data dari API Roadmap tidak valid.');
-    }
+    const enriched = {
+      ...mergeAndEnrichCatalog(json),
+      sourceMode: 'live',
+    };
 
     cachedCatalog = {
       expiresAt: Date.now() + CACHE_TTL_MS,
-      data: json,
+      data: enriched,
     };
-
-    return json;
+    return enriched;
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Permintaan ke API Roadmap dibatalkan atau melewati batas waktu.');
+    if (signal?.aborted) {
+      throw new Error('Permintaan ke API Roadmap dibatalkan.');
     }
-    throw err instanceof Error
-      ? err
-      : new Error('Gagal terhubung ke server Trove Roadmap API.');
+    // Fallback tangguh agar direktori perluasan tetap berjalan penuh jika API eksternal sedang down
+    const fallback = {
+      ...mergeAndEnrichCatalog({
+        title: 'Trove Learning Roadmaps',
+        description: 'Direktori roadmap pembelajaran terstruktur (Mode Cadangan Lokal).',
+        categories: BASE_CATEGORIES_FALLBACK,
+        roadmaps: [],
+      }),
+      sourceMode: 'fallback',
+      apiWarning:
+        err instanceof Error ? err.message : 'Server API utama sedang sibuk, menampilkan katalog lokal.',
+    };
+    return fallback;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);

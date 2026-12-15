@@ -10,7 +10,6 @@ import {
   formatStatNumber,
   parseTroveTikTokResponse,
   parseRandomImageResponse,
-  parseRandomAnimeResponse,
   parseMediaResponse,
   parseInstagramResponse,
   parseMediafireResponse,
@@ -25,6 +24,7 @@ import { renderWhatsappTool } from './info/whatsapp.js';
 import { renderDetikTool } from './info/detik.js';
 import { renderBeritaIndonesiaTool } from './info/berita.js';
 import { renderRandomFactsTool } from './info/facts.js';
+import { renderRandomAnimeV2Tool } from './info/random-anime-v2.js';
 import { renderIpPhoneOsintTool } from './osint/ip-phone.js';
 import { renderScreenshotXmlTool } from './editing/screenshot-xml.js';
 import { renderPinterestTool } from './downloader/pinterest.js';
@@ -38,6 +38,12 @@ import { renderWikiscopeTool } from './wikiscope/index.js';
 import { renderBioscopeTool } from './bioscope/index.js';
 import { renderSolarSystemTool } from './solar-system/index.js';
 import { renderRoadmapTool } from './roadmap/index.js';
+import { renderKomikuTool } from './komiku/index.js';
+import { renderAnimeStudioTool } from './anime-studio/index.js';
+import { renderAnimeStudioV2Tool } from './anime-studio-v2/index.js';
+import { renderTroveAiTool } from './ai/trove-ai.js';
+import { renderFileConverterTool } from './utility/file-converter/index.js';
+import { renderToolsMiTool } from './tools/tools-mi/index.js';
 import { makeImagePinInteractive, openPinDetailModal } from './components/pin-viewer.js';
 
 const HISTORY_PREFIX = 'trove-history-';
@@ -1843,117 +1849,6 @@ function renderRandomImageResult(rawJson, tool, showToast, onRefresh) {
   return card;
 }
 
-function renderRandomAnimeResult(rawJson, tool, showToast, onRefresh) {
-  const parsed = parseRandomAnimeResponse(rawJson);
-
-  if (!parsed.success || !parsed.imageUrl) {
-    const retryBtn = document.createElement('button');
-    retryBtn.type = 'button';
-    retryBtn.className = 'trove-btn trove-btn-primary text-xs';
-    retryBtn.appendChild(createIcon('refresh', 16));
-    const rTxt = document.createElement('span');
-    rTxt.textContent = 'Ganti Anime';
-    retryBtn.appendChild(rTxt);
-    retryBtn.addEventListener('click', () => onRefresh?.());
-    return createErrorBox('Gagal mengambil gambar. Coba lagi.', rawJson, showToast, retryBtn);
-  }
-
-  const card = document.createElement('div');
-  card.className = 'trove-surface rounded-2xl p-5 sm:p-6 trove-fade-in flex flex-col gap-5';
-
-  const imgBox = document.createElement('div');
-  imgBox.className =
-    'relative rounded-xl border-2 border-[var(--border-ink)] bg-[var(--bg-surface-muted)] overflow-hidden p-3 sm:p-4 flex items-center justify-center min-h-[260px]';
-
-  const imgLoading = document.createElement('div');
-  imgLoading.className =
-    'absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--bg-surface-muted)] z-10';
-  imgLoading.appendChild(createIcon('loader', 24, 'trove-spin text-[var(--text-secondary)]'));
-  const imgLoadingTxt = document.createElement('span');
-  imgLoadingTxt.className = 'text-xs font-bold text-[var(--text-secondary)]';
-  imgLoadingTxt.textContent = 'Loading...';
-  imgLoading.appendChild(imgLoadingTxt);
-
-  const img = document.createElement('img');
-  img.src = parsed.imageUrl;
-  img.alt = `Gambar ${tool.nama}`;
-  img.referrerPolicy = 'no-referrer';
-  img.className =
-    'max-h-[480px] w-auto max-w-full object-contain rounded-lg block mx-auto opacity-0 transition-opacity duration-200';
-
-  img.addEventListener('load', () => {
-    imgLoading.remove();
-    img.classList.remove('opacity-0');
-    makeImagePinInteractive(
-      img,
-      {
-        id: `anime-${parsed.imageUrl}`,
-        title: `Anime (${parsed.source || 'Random Anime'})`,
-        image_url: parsed.imageUrl,
-        original_url: parsed.imageUrl,
-        author: parsed.source || 'Random Anime',
-      },
-      { searchQuery: 'anime aesthetic illustration', showToast }
-    );
-  });
-  img.addEventListener('error', () => {
-    imgLoading.remove();
-    imgBox.innerHTML = '';
-    const errTxt = document.createElement('p');
-    errTxt.className = 'text-sm font-bold text-[var(--state-error-text)] text-center p-4';
-    errTxt.textContent = 'Gagal mengambil gambar. Coba lagi.';
-    imgBox.appendChild(errTxt);
-  });
-
-  imgBox.append(imgLoading, img);
-
-  if (parsed.source) {
-    const srcCorner = document.createElement('span');
-    srcCorner.className =
-      'absolute bottom-2.5 right-2.5 z-20 px-2.5 py-1 rounded-lg border border-[var(--border-ink)] bg-[var(--bg-surface)]/95 text-[11px] font-bold text-[var(--text-secondary)] shadow-[2px_2px_0_0_var(--shadow-ink)]';
-    srcCorner.textContent = `Sumber: ${parsed.source}`;
-    imgBox.appendChild(srcCorner);
-  }
-
-  const actions = document.createElement('div');
-  actions.className = 'flex flex-col sm:flex-row items-stretch sm:items-center gap-3';
-
-  const nextBtn = document.createElement('button');
-  nextBtn.type = 'button';
-  nextBtn.className = 'trove-btn trove-btn-primary flex-1 justify-center min-h-[48px]';
-  nextBtn.appendChild(createIcon('refresh', 18));
-  const nextTxt = document.createElement('span');
-  nextTxt.textContent = 'Ganti Anime';
-  nextBtn.appendChild(nextTxt);
-  nextBtn.addEventListener('click', () => onRefresh?.());
-
-  const dlBtn = document.createElement('a');
-  dlBtn.href = parsed.imageUrl;
-  dlBtn.target = '_blank';
-  dlBtn.rel = 'noopener noreferrer';
-  dlBtn.setAttribute('download', 'random-anime.png');
-  dlBtn.className = 'trove-btn trove-btn-secondary flex-1 sm:flex-none justify-center min-h-[48px] px-5';
-  dlBtn.appendChild(createIcon('download', 18));
-  const dlTxt = document.createElement('span');
-  dlTxt.textContent = 'Download Gambar';
-  dlBtn.appendChild(dlTxt);
-  dlBtn.addEventListener('click', (e) => {
-    e.preventDefault();
-    let ext = 'png';
-    try {
-      const m = new URL(parsed.imageUrl).pathname.match(/\.(png|jpe?g|webp|gif)$/i);
-      if (m) ext = m[1].toLowerCase();
-    } catch {
-      // abaikan
-    }
-    triggerFileDownload(parsed.imageUrl, `random-anime.${ext}`, showToast);
-  });
-
-  actions.append(nextBtn, dlBtn);
-  card.append(imgBox, actions, createDebugAccordion(rawJson, false, showToast));
-  return card;
-}
-
 /**
  * Merender perbandingan Sebelum vs Sesudah untuk Background Remover lokal.
  */
@@ -2093,6 +1988,10 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
   bcHome.href = '#/';
   bcHome.className = 'hover:underline';
   bcHome.textContent = 'Beranda';
+  bcHome.addEventListener('click', (e) => {
+    e.preventDefault();
+    navigate('#/');
+  });
 
   const sep1 = document.createElement('span');
   sep1.textContent = '/';
@@ -2101,6 +2000,10 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
   bcCat.href = category ? category.route : '#/';
   bcCat.className = 'hover:underline';
   bcCat.textContent = category ? category.nama : tool.kategori;
+  bcCat.addEventListener('click', (e) => {
+    e.preventDefault();
+    navigate(category ? category.route : '#/');
+  });
 
   const sep2 = document.createElement('span');
   sep2.textContent = '/';
@@ -2195,6 +2098,13 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
       bioscope: renderBioscopeTool,
       solarSystem: renderSolarSystemTool,
       roadmap: renderRoadmapTool,
+      komiku: renderKomikuTool,
+      animeStudio: renderAnimeStudioTool,
+      animeStudioV2: renderAnimeStudioV2Tool,
+      randomAnimeV2: renderRandomAnimeV2Tool,
+      troveAi: renderTroveAiTool,
+      fileConverter: renderFileConverterTool,
+      toolsMi: renderToolsMiTool,
     };
     const handler = customHandlers[tool.customRenderer];
     if (handler) {
@@ -2642,9 +2552,7 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
   const submitTxt = document.createElement('span');
   submitTxt.textContent = tool.submitLabel || 'Proses';
   submitBtn.appendChild(submitTxt);
-  if (tool.parserKind !== 'random-anime') {
-    form.appendChild(submitBtn);
-  }
+  form.appendChild(submitBtn);
 
   // History dropdown untuk tool yang punya field `url`
   const historyWrap = document.createElement('div');
@@ -2679,7 +2587,7 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
   };
 
   card.append(form, historyWrap);
-  if (tool.sourceName && tool.parserKind !== 'random-anime') {
+  if (tool.sourceName) {
     const srcFooter = document.createElement('p');
     srcFooter.className = 'mt-3 text-[11px] font-semibold text-[var(--text-muted)]';
     srcFooter.textContent = `Sumber: ${tool.sourceName}`;
@@ -2757,15 +2665,13 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
     clearResultArea();
 
     const skeleton = createLoadingSkeleton(
-      tool.parserKind === 'random-anime'
-        ? 'Loading...'
-        : tool.tipe === 'local-image'
-          ? 'Menghapus background gambar...'
-          : tool.tipe === 'binary'
-            ? tool.mediaKind === 'video'
-              ? 'Sedang membuat video...'
-              : 'Sedang memproses gambar...'
-            : 'Sedang mengambil data dari API...',
+      tool.tipe === 'local-image'
+        ? 'Menghapus background gambar...'
+        : tool.tipe === 'binary'
+          ? tool.mediaKind === 'video'
+            ? 'Sedang membuat video...'
+            : 'Sedang memproses gambar...'
+          : 'Sedang mengambil data dari API...',
       tool.tipe === 'local-image'
     );
     resultArea.appendChild(skeleton);
@@ -2840,8 +2746,6 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
             showToast,
             fieldValues.source === 'nexa' ? 'nexa' : 'trove'
           );
-        } else if (tool.parserKind === 'random-anime') {
-          rendered = renderRandomAnimeResult(rawJson, tool, showToast, executeSubmit);
         } else if (tool.parserKind === 'random-image') {
           rendered = renderRandomImageResult(rawJson, tool, showToast, executeSubmit);
         } else if (tool.parserKind === 'media' && tool.id === 'instagram-downloader') {
@@ -2869,15 +2773,13 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
       }
     } catch (err) {
       let msg =
-        tool.parserKind === 'random-anime'
-          ? 'Gagal mengambil gambar. Coba lagi.'
-          : tool.parserKind === 'trove-tiktok'
-            ? 'Gagal mengambil data. Pastikan link TikTok valid atau coba lagi nanti.'
-            : err instanceof ApiError
+        tool.parserKind === 'trove-tiktok'
+          ? 'Gagal mengambil data. Pastikan link TikTok valid atau coba lagi nanti.'
+          : err instanceof ApiError
+            ? err.message
+            : err instanceof Error
               ? err.message
-              : err instanceof Error
-                ? err.message
-                : 'Gagal memproses permintaan, coba lagi beberapa saat.';
+              : 'Gagal memproses permintaan, coba lagi beberapa saat.';
       if (
         tool.id === 'stdapi-downloader' &&
         err instanceof ApiError &&
@@ -2888,18 +2790,7 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
       }
       const raw = err instanceof ApiError ? err.raw : null;
       clearResultArea();
-      let retryAction = null;
-      if (tool.parserKind === 'random-anime') {
-        retryAction = document.createElement('button');
-        retryAction.type = 'button';
-        retryAction.className = 'trove-btn trove-btn-primary text-xs';
-        retryAction.appendChild(createIcon('refresh', 16));
-        const rTxt = document.createElement('span');
-        rTxt.textContent = 'Ganti Anime';
-        retryAction.appendChild(rTxt);
-        retryAction.addEventListener('click', () => executeSubmit());
-      }
-      resultArea.appendChild(createErrorBox(msg, raw, showToast, retryAction));
+      resultArea.appendChild(createErrorBox(msg, raw, showToast, null));
     } finally {
       isLoading = false;
       submitBtn.disabled = false;

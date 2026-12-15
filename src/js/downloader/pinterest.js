@@ -10,7 +10,7 @@ import {
   openSavedCollectionModal,
 } from '../components/pin-viewer.js';
 
-const PINTEREST_API_BASE = 'https://pinterest-search-api-tau.vercel.app/api/pinterest/search';
+export const PINTEREST_API_BASE = 'https://pinterest-search-api-tau.vercel.app/api/pinterest/search';
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 
 function ensureJsZip() {
@@ -76,7 +76,7 @@ async function fetchImageAsBlob(url, timeoutMs = 15000) {
   }
 }
 
-function parsePinterestImages(rawJson) {
+export function parsePinterestImages(rawJson) {
   if (!rawJson || typeof rawJson !== 'object') return [];
   const root = /** @type {Record<string, any>} */ (rawJson);
   const data = root.data && typeof root.data === 'object' ? root.data : root;

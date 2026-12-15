@@ -802,6 +802,10 @@ function renderCategoryPage(categoryId) {
   bcHome.href = '#/';
   bcHome.className = 'hover:underline';
   bcHome.textContent = 'Beranda';
+  bcHome.addEventListener('click', (e) => {
+    e.preventDefault();
+    navigate('#/');
+  });
   const sep = document.createElement('span');
   sep.textContent = '/';
   const bcCurr = document.createElement('span');

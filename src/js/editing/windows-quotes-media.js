@@ -1,6 +1,10 @@
 import { sanitizeHttpUrl } from '../api.js';
 import { searchMusic } from '../ytplay/search.js';
-import { cleanTrackTitleForLyrics, fetchLyricsForTrack } from '../ytplay/lyrics.js';
+import {
+  buildTimedLinesFromPlain,
+  cleanTrackTitleForLyrics,
+  fetchLyricsForTrack,
+} from '../ytplay/lyrics.js';
 
 const PINTEREST_SEARCH_URL = 'https://pinterest-search-api-tau.vercel.app/api/pinterest/search';
 
@@ -15,7 +19,6 @@ function decodeId3Text(bytes) {
   const payload = bytes.subarray(1);
   try {
     if (encoding === 1 || encoding === 2) {
-      // UTF-16 with BOM or UTF-16BE
       const isLe = encoding === 1 && payload[0] === 0xff && payload[1] === 0xfe;
       const isBe = encoding === 1 && payload[0] === 0xfe && payload[1] === 0xff;
       const sliced = isLe || isBe ? payload.subarray(2) : payload;
@@ -46,11 +49,10 @@ function parseApicPictureUrl(bytes) {
       mime += String.fromCharCode(bytes[pos]);
       pos++;
     }
-    pos += 1; // skip null
+    pos += 1;
     if (pos >= bytes.length) return '';
-    pos += 1; // skip picture type
+    pos += 1;
 
-    // Skip description (terminated by 1 or 2 zero bytes)
     if (encoding === 1 || encoding === 2) {
       while (pos + 1 < bytes.length && !(bytes[pos] === 0 && bytes[pos + 1] === 0)) {
         pos += 2;
@@ -76,7 +78,6 @@ function parseApicPictureUrl(bytes) {
 
 /**
  * Parse basic ID3v2 tags (TIT2, TPE1, TALB, APIC) and clean filename fallback from an audio File.
- * 100% client-side deterministic parsing (tanpa AI).
  * @param {File} file
  * @returns {Promise<{ title: string, artist: string, album: string, query: string, embeddedCoverUrl: string }>}
  */
@@ -110,7 +111,6 @@ export async function inspectAudioFileMetadata(file) {
       const limit = Math.min(bytes.length, 10 + tagSize);
       let offset = 10;
 
-      // Extended header flag
       if (majorVer >= 3 && (bytes[5] & 0x40) !== 0 && offset + 4 <= limit) {
         const extSize =
           majorVer === 4
@@ -219,6 +219,125 @@ export async function searchPinterestAlbumCovers(query, { limit = 8, signal } = 
 }
 
 /**
+ * Cari katalog lagu (gabungan iTunes Preview Audio + YTPlay Full Track) tanpa perlu upload MP3.
+ * @param {string} query
+ * @param {{ signal?: AbortSignal }} [opts]
+ * @returns {Promise<Array<{
+ *   id: string,
+ *   title: string,
+ *   artist: string,
+ *   album: string,
+ *   durationSeconds: number,
+ *   previewUrl: string,
+ *   ytVideoId: string,
+ *   coverUrl: string,
+ *   coverThumbUrl: string,
+ *   source: string,
+ * }>>}
+ */
+export async function searchSongsCatalog(query, { signal } = {}) {
+  const cleanQ = String(query || '').trim();
+  if (!cleanQ) return [];
+
+  const localEndpoint =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `/api/song-search?q=${encodeURIComponent(cleanQ)}`
+      : `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQ)}&media=music&entity=song&limit=12`;
+
+  const [catalogRes, ytRes] = await Promise.allSettled([
+    fetch(localEndpoint, { method: 'GET', headers: { Accept: 'application/json' }, signal }).then(async (r) => {
+      if (!r.ok) return [];
+      const j = await r.json();
+      if (Array.isArray(j?.results)) return j.results;
+      return [];
+    }),
+    searchMusic(cleanQ, { signal, timeoutMs: 12000 }),
+  ]);
+
+  const itunesItems = catalogRes.status === 'fulfilled' && Array.isArray(catalogRes.value) ? catalogRes.value : [];
+  const ytTracks = ytRes.status === 'fulfilled' && Array.isArray(ytRes.value) ? ytRes.value : [];
+
+  const normalizeKey = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/\(.*?\)|\[.*?\]/g, '')
+      .replace(/[^a-z0-9\u00c0-\u024f\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]/g, '');
+
+  const combined = [];
+  const seenKeys = new Set();
+
+  for (const item of itunesItems) {
+    const title = String(item.title || item.trackName || '').trim();
+    const artist = String(item.artist || item.artistName || '').trim();
+    if (!title || !artist) continue;
+    const key = `${normalizeKey(artist)}::${normalizeKey(title)}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    // Cari video YouTube yang paling cocok untuk opsi Lagu Penuh
+    const titleNorm = normalizeKey(title);
+    const artistNorm = normalizeKey(artist);
+    const matchedYt =
+      ytTracks.find((y) => {
+        const ytNorm = normalizeKey(y.title);
+        return ytNorm.includes(titleNorm) && (ytNorm.includes(artistNorm) || normalizeKey(y.authorName).includes(artistNorm));
+      }) ||
+      ytTracks.find((y) => normalizeKey(y.title).includes(titleNorm)) ||
+      null;
+
+    combined.push({
+      id: `itunes-${item.id || key}`,
+      title,
+      artist,
+      album: String(item.album || '').trim(),
+      durationSeconds: Number(item.durationSeconds) || matchedYt?.durationSeconds || 0,
+      previewUrl: sanitizeHttpUrl(item.previewUrl) || '',
+      ytVideoId: matchedYt?.videoId || '',
+      coverUrl: sanitizeHttpUrl(item.coverUrl) || matchedYt?.thumbnail || '',
+      coverThumbUrl: sanitizeHttpUrl(item.coverThumbUrl || item.coverUrl) || matchedYt?.thumbnail || '',
+      source: item.previewUrl ? 'Audio + Lirik' : 'Katalog',
+    });
+  }
+
+  for (const yt of ytTracks) {
+    const cleaned = cleanTrackTitleForLyrics(yt.title, yt.authorName);
+    const title = cleaned.title || yt.title;
+    const artist = cleaned.artist || yt.authorName;
+    const key = `${normalizeKey(artist)}::${normalizeKey(title)}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    combined.push({
+      id: `yt-${yt.videoId}`,
+      title,
+      artist,
+      album: '',
+      durationSeconds: yt.durationSeconds || 0,
+      previewUrl: '',
+      ytVideoId: yt.videoId,
+      coverUrl: sanitizeHttpUrl(yt.thumbnail) || '',
+      coverThumbUrl: sanitizeHttpUrl(yt.thumbnail) || '',
+      source: 'YouTube',
+    });
+  }
+
+  return combined.slice(0, 14);
+}
+
+/**
+ * Bungkus URL audio eksternal lewat /api/proxy-audio agar dapat diputar dan direkam ke Canvas WebM bebas CORS.
+ * @param {string} rawUrl
+ * @returns {string}
+ */
+export function buildProxiedAudioUrl(rawUrl) {
+  if (!rawUrl) return '';
+  if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:') || rawUrl.startsWith('/api/')) {
+    return rawUrl;
+  }
+  return `/api/proxy-audio?url=${encodeURIComponent(rawUrl)}`;
+}
+
+/**
  * Load gambar eksternal lewat /api/proxy-image agar Canvas tetap aman (tidak tainted saat ekspor).
  * @param {string} srcUrl
  * @returns {Promise<HTMLImageElement | null>}
@@ -235,7 +354,6 @@ export function loadCorsSafeImage(srcUrl) {
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => {
-      // Fallback langsung tanpa proxy jika blob/lokal atau static hosting
       if (!isLocal) {
         const direct = new Image();
         direct.crossOrigin = 'anonymous';
@@ -251,8 +369,9 @@ export function loadCorsSafeImage(srcUrl) {
 }
 
 /**
- * Lookup lirik (LRCLIB via YTPlay engine) + cover album (YTPlay dulu, fallback Pinterest) tanpa AI.
- * @param {{ title: string, artist: string, durationSeconds?: number, embeddedCoverUrl?: string }} meta
+ * Lookup lirik multi-provider + cover album (iTunes/YTPlay + Pinterest).
+ * Jika hanya lirik teks biasa yang tersedia, otomatis buat perkiraan timing agar tetap bergerak per baris.
+ * @param {{ title: string, artist: string, durationSeconds?: number, embeddedCoverUrl?: string, preferredCoverUrl?: string }} meta
  * @param {{ signal?: AbortSignal }} [opts]
  */
 export async function resolveSongLyricsAndCovers(meta, { signal } = {}) {
@@ -266,38 +385,98 @@ export async function resolveSongLyricsAndCovers(meta, { signal } = {}) {
       primaryCover: null,
       matchedTitle: title,
       matchedArtist: artist,
+      previewAudioUrl: '',
+      ytVideoId: '',
     };
   }
 
-  const fakeTrackId = `local-mp3-${query.toLowerCase()}-${Math.round(meta.durationSeconds || 0)}`;
+  const trackKey = `wq-${query.toLowerCase()}-${Math.round(meta.durationSeconds || 0)}`;
+  const catalogUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `/api/song-search?q=${encodeURIComponent(query)}`
+      : `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=4`;
 
-  const [lyricsOutcome, ytOutcome, pinOutcome] = await Promise.allSettled([
+  const [lyricsOutcome, itunesOutcome, ytOutcome, pinOutcome] = await Promise.allSettled([
     fetchLyricsForTrack(
       {
-        videoId: fakeTrackId,
+        videoId: trackKey,
         title,
         authorName: artist,
         durationSeconds: meta.durationSeconds || 0,
       },
-      { signal }
+      { signal, bypassCache: true }
     ),
+    fetch(catalogUrl, { method: 'GET', headers: { Accept: 'application/json' }, signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => (Array.isArray(j?.results) ? j.results : [])),
     searchMusic(query, { signal, timeoutMs: 12000 }),
-    searchPinterestAlbumCovers(query, { limit: 8, signal }),
+    searchPinterestAlbumCovers(query, { limit: 6, signal }),
   ]);
 
-  const lyrics =
+  let lyrics =
     lyricsOutcome.status === 'fulfilled' && lyricsOutcome.value
       ? lyricsOutcome.value
       : { status: 'unavailable', lines: [], plainLines: [] };
 
+  const itunesList = itunesOutcome.status === 'fulfilled' && Array.isArray(itunesOutcome.value) ? itunesOutcome.value : [];
   const ytTracks = ytOutcome.status === 'fulfilled' && Array.isArray(ytOutcome.value) ? ytOutcome.value : [];
   const pinCovers = pinOutcome.status === 'fulfilled' && Array.isArray(pinOutcome.value) ? pinOutcome.value : [];
+
+  const itBest = itunesList[0] || null;
+  const ytBest = ytTracks[0] || null;
+
+  // Retry kedua memakai metadata bersih iTunes/YTPlay jika pencarian pertama belum menemukan lirik
+  if (lyrics.status !== 'synced' && lyrics.status !== 'plain' && (itBest || ytBest)) {
+    const retryTitle = itBest?.title || cleanTrackTitleForLyrics(ytBest?.title || title, ytBest?.authorName || artist).title;
+    const retryArtist = itBest?.artist || cleanTrackTitleForLyrics(ytBest?.title || title, ytBest?.authorName || artist).artist;
+    if (retryTitle && (retryTitle.toLowerCase() !== title.toLowerCase() || retryArtist.toLowerCase() !== artist.toLowerCase())) {
+      try {
+        const retryRes = await fetchLyricsForTrack(
+          {
+            videoId: `${trackKey}-retry`,
+            title: retryTitle,
+            authorName: retryArtist,
+            durationSeconds: itBest?.durationSeconds || ytBest?.durationSeconds || meta.durationSeconds || 0,
+          },
+          { signal, bypassCache: true }
+        );
+        if (retryRes && (retryRes.status === 'synced' || retryRes.status === 'plain')) {
+          lyrics = retryRes;
+        }
+      } catch {
+        // abaikan error retry
+      }
+    }
+  }
+
+  // Jika lirik plain tersedia tanpa timestamp, buat auto-timing agar lirik tetap jalan berirama
+  if (lyrics.status === 'plain' && Array.isArray(lyrics.plainLines) && lyrics.plainLines.length > 0) {
+    const estDur = itBest?.durationSeconds || ytBest?.durationSeconds || meta.durationSeconds || 180;
+    const autoLines = buildTimedLinesFromPlain(lyrics.plainLines, estDur);
+    if (autoLines.length > 0) {
+      lyrics = {
+        ...lyrics,
+        status: 'synced',
+        isEstimatedTiming: true,
+        lines: autoLines,
+      };
+    }
+  }
 
   /** @type {Array<{ url: string, title: string, source: string }>} */
   const covers = [];
   const seen = new Set();
 
-  if (meta.embeddedCoverUrl) {
+  if (meta.preferredCoverUrl) {
+    seen.add(meta.preferredCoverUrl);
+    covers.push({
+      url: meta.preferredCoverUrl,
+      title: `${title} (Dipilih)`,
+      source: 'Dipilih',
+    });
+  }
+
+  if (meta.embeddedCoverUrl && !seen.has(meta.embeddedCoverUrl)) {
     seen.add(meta.embeddedCoverUrl);
     covers.push({
       url: meta.embeddedCoverUrl,
@@ -306,7 +485,18 @@ export async function resolveSongLyricsAndCovers(meta, { signal } = {}) {
     });
   }
 
-  // Prioritas 1: YTPlay album/video thumbnail
+  for (const it of itunesList.slice(0, 3)) {
+    const cUrl = sanitizeHttpUrl(it.coverUrl);
+    if (cUrl && !seen.has(cUrl)) {
+      seen.add(cUrl);
+      covers.push({
+        url: cUrl,
+        title: it.title || title,
+        source: 'Album Cover',
+      });
+    }
+  }
+
   for (const t of ytTracks.slice(0, 4)) {
     if (t.thumbnail && !seen.has(t.thumbnail)) {
       seen.add(t.thumbnail);
@@ -318,7 +508,6 @@ export async function resolveSongLyricsAndCovers(meta, { signal } = {}) {
     }
   }
 
-  // Prioritas 2 / Fallback: Pinterest Search
   for (const p of pinCovers) {
     if (p.url && !seen.has(p.url)) {
       seen.add(p.url);
@@ -326,9 +515,8 @@ export async function resolveSongLyricsAndCovers(meta, { signal } = {}) {
     }
   }
 
-  const ytBest = ytTracks[0] || null;
-  const matchedTitle = lyrics.matchedTrack || ytBest?.title || title;
-  const matchedArtist = lyrics.matchedArtist || ytBest?.authorName || artist || '';
+  const matchedTitle = lyrics.matchedTrack || itBest?.title || ytBest?.title || title;
+  const matchedArtist = lyrics.matchedArtist || itBest?.artist || ytBest?.authorName || artist || '';
 
   return {
     lyrics,
@@ -336,6 +524,9 @@ export async function resolveSongLyricsAndCovers(meta, { signal } = {}) {
     primaryCover: covers[0] || null,
     matchedTitle,
     matchedArtist,
+    previewAudioUrl: sanitizeHttpUrl(itBest?.previewUrl) || '',
+    ytVideoId: ytBest?.videoId || '',
+    matchedDuration: Number(itBest?.durationSeconds || ytBest?.durationSeconds || meta.durationSeconds || 0),
   };
 }
 
