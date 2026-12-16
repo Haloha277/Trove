@@ -764,9 +764,9 @@ const CATEGORY_LABELS: Record<LinkCategory, string> = {
   file_hosting: 'File Hosting',
   repository: 'Repository',
   telegram: 'Telegram',
-  short_url: 'Short URL',
+  short_url: 'Shortlink Video',
   tutorial: 'Tutorial',
-  unknown: 'Unknown',
+  unknown: 'Link Video',
 };
 
 export interface ProbeResult {
@@ -977,6 +977,77 @@ async function readSmallTextBody(res: globalThis.Response, maxBytes: number): Pr
   return new TextDecoder('utf-8', { fatal: false }).decode(merged);
 }
 
+export async function defaultOriginalLinkInspect(initialUrl: string): Promise<ProbeResult> {
+  const check = await validatePublicHttpUrl(initialUrl);
+  if (!check.ok) {
+    return {
+      finalUrl: null,
+      redirectChain: [],
+      httpStatus: null,
+      contentType: null,
+      contentLength: null,
+      contentDisposition: null,
+      htmlSnippet: '',
+      blockedByPrivateNetwork: check.privateNetwork,
+      privateNetworkReason: check.privateNetwork ? check.reason : null,
+      errorMessage: check.reason,
+    };
+  }
+
+  const hostInfo = detectPlatformByHost(check.url.hostname, check.url.toString());
+  const { ext } = extractFileExtensionFromUrlOrDisposition(check.url.toString(), null);
+  const looksDirectFile = Boolean(
+    ext &&
+    DIRECT_FILE_EXTS.has(ext) &&
+    hostInfo.kind !== 'shortener' &&
+    hostInfo.kind !== 'file_hosting'
+  );
+
+  // Hanya periksa header HEAD jika URL asli memang mengarah langsung ke ekstensi file biner/arsip.
+  // Shortlink / file hosting tidak diikuti atau di-bypass: kembalikan link asli apa adanya.
+  if (looksDirectFile) {
+    try {
+      const res = await fetch(check.url.toString(), {
+        method: 'HEAD',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'Trove-LinkInspector/1.0',
+          Accept: '*/*',
+        },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (res.body) await res.body.cancel().catch(() => {});
+      return {
+        finalUrl: check.url.toString(),
+        redirectChain: [],
+        httpStatus: res.status,
+        contentType: res.headers.get('content-type'),
+        contentLength: parseContentLengthFromHeaders(res.headers),
+        contentDisposition: res.headers.get('content-disposition'),
+        htmlSnippet: '',
+        blockedByPrivateNetwork: false,
+        privateNetworkReason: null,
+        errorMessage: null,
+      };
+    } catch {
+      // Tetap kembalikan link asli dengan aman
+    }
+  }
+
+  return {
+    finalUrl: check.url.toString(),
+    redirectChain: [],
+    httpStatus: null,
+    contentType: null,
+    contentLength: null,
+    contentDisposition: null,
+    htmlSnippet: '',
+    blockedByPrivateNetwork: false,
+    privateNetworkReason: null,
+    errorMessage: null,
+  };
+}
+
 export function classifyAndAssessLink(
   candidate: ExtractedUrlCandidate,
   probe: ProbeResult,
@@ -1031,7 +1102,9 @@ export function classifyAndAssessLink(
   }
 
   const effHostInfo = detectPlatformByHost(effParsed.hostname, effectiveUrl);
-  const gateReason = detectGateInHtmlOrUrl(effectiveUrl, probe.htmlSnippet);
+  const gateReason = probe.htmlSnippet
+    ? detectGateInHtmlOrUrl(effectiveUrl, probe.htmlSnippet)
+    : null;
   const { fileName, ext } = extractFileExtensionFromUrlOrDisposition(
     effectiveUrl,
     probe.contentDisposition
@@ -1060,25 +1133,25 @@ export function classifyAndAssessLink(
 
   let category: LinkCategory = 'unknown';
   let verificationStatus: VerificationStatus = 'unverified';
-  let verificationLabel = 'Belum Dapat Diverifikasi';
+  let verificationLabel = 'Link Asli dari Video (Tautan Eksternal)';
   let platformName =
     wasRedirected && effHostInfo.kind !== 'shortener'
       ? `${effHostInfo.platformName} (via ${origHostInfo.platformName})`
       : effHostInfo.platformName;
 
-  if (gateReason || effHostInfo.kind === 'shortener') {
-    category = gateReason && origHostInfo.kind !== 'shortener' && effHostInfo.kind !== 'shortener'
-      ? effHostInfo.kind === 'file_hosting'
-        ? 'file_hosting'
-        : 'unknown'
-      : 'short_url';
-    if (effHostInfo.kind === 'shortener' || origHostInfo.kind === 'shortener') {
-      category = 'short_url';
-    }
-    verificationStatus = gateReason ? 'blocked_gate' : 'short_url_unresolved';
-    verificationLabel = gateReason
-      ? 'Access Restricted — Halaman CAPTCHA / Login / Iklan'
-      : 'Short URL — Tujuan Akhir Belum Terverifikasi';
+  if (gateReason) {
+    category =
+      origHostInfo.kind !== 'shortener' && effHostInfo.kind !== 'shortener'
+        ? effHostInfo.kind === 'file_hosting'
+          ? 'file_hosting'
+          : 'unknown'
+        : 'short_url';
+    verificationStatus = 'blocked_gate';
+    verificationLabel = 'Access Restricted — Halaman CAPTCHA / Login / Iklan';
+  } else if (effHostInfo.kind === 'shortener') {
+    category = 'short_url';
+    verificationStatus = 'short_url_unresolved';
+    verificationLabel = 'Link Asli dari Video (Shortlink Eksternal)';
   } else if (
     (isBinaryOrAttachment || (isKnownDirectExt && probe.httpStatus !== null && probe.httpStatus >= 200 && probe.httpStatus < 400 && !ctLower.includes('text/html'))) &&
     effHostInfo.kind !== 'file_hosting'
@@ -1092,18 +1165,15 @@ export function classifyAndAssessLink(
   } else if (effHostInfo.kind === 'file_hosting') {
     category = 'file_hosting';
     verificationStatus = 'verified_file_hosting';
-    verificationLabel =
-      probe.httpStatus && probe.httpStatus >= 200 && probe.httpStatus < 400
-        ? 'Halaman File Hosting Terdeteksi (File belum diverifikasi)'
-        : 'Link File Hosting (Status halaman belum terverifikasi)';
+    verificationLabel = 'Link Asli dari Video (Halaman File Hosting)';
   } else if (effHostInfo.kind === 'repository') {
     category = 'repository';
     verificationStatus = 'verified_repository';
-    verificationLabel = 'Terverifikasi Repository / Sumber Kode';
+    verificationLabel = 'Link Asli dari Video (Repository / Sumber Kode)';
   } else if (effHostInfo.kind === 'telegram') {
     category = 'telegram';
     verificationStatus = 'verified_telegram';
-    verificationLabel = 'Terverifikasi Tautan Telegram';
+    verificationLabel = 'Link Asli dari Video (Tautan Telegram)';
   } else if (effHostInfo.kind === 'tutorial') {
     category = 'tutorial';
     verificationStatus = 'verified_tutorial';
@@ -1124,16 +1194,16 @@ export function classifyAndAssessLink(
     category = 'unknown';
     verificationStatus = 'unverified';
     verificationLabel = probe.errorMessage
-      ? `Belum dapat diverifikasi (${probe.errorMessage})`
-      : 'Jenis halaman belum dapat diverifikasi sebagai download';
+      ? `Link Asli dari Video (${probe.errorMessage})`
+      : 'Link Asli dari Video (Tautan Eksternal)';
   }
 
   // Keamanan file & pesan peringatan yang jujur
   let isUnverifiedFile = false;
   let securityLevel: 'caution' | 'blocked' | 'info' = 'info';
-  let securityLabel = 'Tautan Eksternal';
+  let securityLabel = 'Tautan Asli dari Video';
   let securityNote =
-    'Trove tidak menjalankan file secara otomatis. Periksa keaslian sumber sebelum mengunduh.';
+    'Menampilkan link asli dari deskripsi/komentar video tanpa bypass perantara. Periksa sumber sebelum mengunduh.';
 
   if (isExeOrApk) {
     isUnverifiedFile = true;
@@ -1150,9 +1220,9 @@ export function classifyAndAssessLink(
   } else if (category === 'file_hosting') {
     isUnverifiedFile = true;
     securityLevel = 'caution';
-    securityLabel = `${effHostInfo.platformName} — Keamanan File Belum Diverifikasi`;
+    securityLabel = `${effHostInfo.platformName} — Link Asli Video`;
     securityNote =
-      'File dari layanan hosting memerlukan halaman penyedia dan belum diverifikasi keamanannya oleh Trove.';
+      'Link asli dari video menuju halaman file hosting eksternal. Buka langsung lewat tombol Buka Link Asli.';
   } else if (category === 'direct_download') {
     isUnverifiedFile = true;
     securityLevel = 'caution';
@@ -1164,12 +1234,18 @@ export function classifyAndAssessLink(
     securityLevel = 'caution';
     securityLabel = 'Access Restricted — Halaman Pembatasan / Verifikasi';
     securityNote = gateReason;
-  } else if (category === 'unknown' || category === 'short_url') {
-    isUnverifiedFile = true;
-    securityLevel = 'caution';
-    securityLabel = 'Link Belum Diverifikasi';
+  } else if (category === 'short_url') {
+    isUnverifiedFile = false;
+    securityLevel = 'info';
+    securityLabel = `${effHostInfo.platformName} — Shortlink Asli Video`;
     securityNote =
-      'Jenis file dan keamanan halaman tujuan belum dapat dipastikan.';
+      'Tautan asli langsung dari video (tidak di-bypass otomatis). Buka langsung melalui browser.';
+  } else if (category === 'unknown') {
+    isUnverifiedFile = false;
+    securityLevel = 'info';
+    securityLabel = 'Link Asli dari Video';
+    securityNote =
+      'Tautan eksternal langsung dari deskripsi/komentar video. Pastikan keamanan halaman tujuan saat membukanya.';
   }
 
   const isDownloadableDirect =
@@ -1790,7 +1866,7 @@ function resolveLinkReplaceInfo(
 
 export async function analyzeVideoLinksAndReplace(
   input: AnalyzeVideoInput,
-  probeFn: SafeProbeFn = defaultSafeProbeUrl
+  probeFn: SafeProbeFn = defaultOriginalLinkInspect
 ): Promise<{
   links: AnalyzedDownloadLink[];
   replaceInfo: ReplaceInfoEntry[];

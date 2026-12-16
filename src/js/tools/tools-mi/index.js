@@ -2,6 +2,7 @@ import { createIcon } from '../../icons.js';
 import { renderHeroSkinExplorerPanel } from './hero-skin-explorer.js';
 import { renderWinRateCalculatorPanel } from './win-rate.js';
 import { renderMlbbCoachPanel } from './mlbb-coach.js';
+import { renderItemCounterPanel } from './item-counter.js';
 
 const TOOLS_MI_TABS = [
   {
@@ -25,6 +26,13 @@ const TOOLS_MI_TABS = [
     icon: 'shieldCheck',
     accent: 'bg-[var(--pop-coral)] text-[#111111]',
   },
+  {
+    id: 'item-counter',
+    label: 'Item Counter',
+    subtitle: 'Analisis item musuh & prioritas counter hero',
+    icon: 'shield',
+    accent: 'bg-[var(--pop-yellow)] text-[#111111]',
+  },
 ];
 
 function createSimpleLifecycle() {
@@ -47,7 +55,7 @@ function createSimpleLifecycle() {
 }
 
 /**
- * Tools MI — Integrated MLBB Hero & Skin Explorer, Win Rate Calculator, and MLBB Coach.
+ * Tools MI — Integrated MLBB Hero & Skin Explorer, Win Rate Calculator, MLBB Coach, and Item Counter.
  */
 export function renderToolsMiTool({ initialParams, headerCard, showToast }) {
   const wrap = document.createElement('div');
@@ -65,7 +73,7 @@ export function renderToolsMiTool({ initialParams, headerCard, showToast }) {
   let activeTab = validTabIds.has(paramTab) ? paramTab : 'hero-skin';
 
   const tabsGrid = document.createElement('div');
-  tabsGrid.className = 'mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5';
+  tabsGrid.className = 'mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5';
   tabsGrid.setAttribute('role', 'tablist');
   tabsGrid.setAttribute('aria-label', 'Mode Tools MI');
 
@@ -84,6 +92,8 @@ export function renderToolsMiTool({ initialParams, headerCard, showToast }) {
         ? renderWinRateCalculatorPanel({ showToast })
         : tabId === 'mlbb-coach'
         ? renderMlbbCoachPanel({ lifecycle, showToast })
+        : tabId === 'item-counter'
+        ? renderItemCounterPanel({ lifecycle, showToast })
         : renderHeroSkinExplorerPanel({ lifecycle, showToast });
     panelCache.set(tabId, node);
     return node;

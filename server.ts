@@ -29,6 +29,7 @@ import {
   normalizeRank,
   startMlbbCoachBackgroundSync,
 } from './server/mlbb-coach.ts';
+import { analyzeItemCounter } from './server/item-counter.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3402,7 +3403,11 @@ app.get('/api/mlbb-coach/spells', async (_req: Request, res: Response) => {
 app.get('/api/mlbb-coach/patch', async (req: Request, res: Response) => {
   try {
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    const [patch, rone] = await Promise.all([getPatchInfo(forceRefresh), getRoneRankComparison()]);
+    const [patch, rone] = await Promise.all([
+      getPatchInfo(forceRefresh),
+      getRoneRankComparison(forceRefresh),
+      ...(forceRefresh ? [getAllHeroes(true), getAllItems(true)] : []),
+    ]);
     res.status(200).json({
       success: true,
       patch,
@@ -3467,6 +3472,70 @@ app.post('/api/mlbb-coach/recommend', express.json({ limit: '64kb' }), async (re
     res.status(msg.includes('tidak ditemukan') ? 404 : 502).json({
       success: false,
       errorCode: 'MLBB_COACH_RECOMMEND_ERROR',
+      error: msg,
+    });
+  }
+});
+
+app.post('/api/mlbb-coach/item-counter', express.json({ limit: '64kb' }), async (req: Request, res: Response) => {
+  try {
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : null;
+
+    if (!body || typeof body.hero !== 'string' || !body.hero.trim() || body.hero.trim().length > 64) {
+      res.status(400).json({
+        success: false,
+        errorCode: 'INVALID_HERO_INPUT',
+        error: 'Pilih hero Anda terlebih dahulu sebelum melakukan analisis counter.',
+      });
+      return;
+    }
+
+    const mode = body.mode === 'specific_item' ? 'specific_item' : 'full_build';
+    const enemyHeroes = Array.isArray(body.enemyHeroes)
+      ? body.enemyHeroes.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 5)
+      : [];
+    const enemyItems = Array.isArray(body.enemyItems)
+      ? body.enemyItems.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).slice(0, 6)
+      : [];
+
+    if (mode === 'specific_item' && enemyItems.length === 0) {
+      res.status(400).json({
+        success: false,
+        errorCode: 'MISSING_ENEMY_ITEM',
+        error: 'Pilih 1 item musuh yang ingin di-counter pada mode Specific Item Counter.',
+      });
+      return;
+    }
+
+    if (mode === 'full_build' && enemyHeroes.length === 0 && enemyItems.length === 0) {
+      res.status(400).json({
+        success: false,
+        errorCode: 'MISSING_ENEMY_INPUT',
+        error: 'Pilih minimal 1 hero lawan atau 1 item musuh untuk melakukan analisis Full Build.',
+      });
+      return;
+    }
+
+    const analysis = await analyzeItemCounter({
+      hero: body.hero.trim(),
+      mode,
+      enemyHeroes,
+      enemyItems,
+    });
+
+    res.status(200).json(analysis);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Gagal menyusun analisis item counter.';
+    const isClientErr =
+      msg.includes('tidak ditemukan') ||
+      msg.includes('Pilih ') ||
+      msg.includes('wajib');
+    res.status(msg.includes('tidak ditemukan') ? 404 : isClientErr ? 400 : 502).json({
+      success: false,
+      errorCode: 'MLBB_ITEM_COUNTER_ERROR',
       error: msg,
     });
   }

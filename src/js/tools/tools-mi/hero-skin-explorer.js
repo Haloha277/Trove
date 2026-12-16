@@ -1453,7 +1453,7 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
       const progSub = document.createElement('p');
       progSub.className = 'text-[11px] font-semibold text-[var(--text-muted)]';
       progSub.textContent =
-        'Memindai videos.list, commentThreads.list, comments.list, memvalidasi redirect tanpa bypass CAPTCHA, serta mengekstrak bukti replace.';
+        'Memindai videos.list, commentThreads.list, dan comments.list untuk mengambil link asli video serta keterangan replace.';
 
       loadBox.append(loadTop, progBar, progSub);
       wrap.appendChild(loadBox);
@@ -1577,6 +1577,17 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
             : 'Tidak ditemukan link pada deskripsi. Catatan: komentar gagal diakses sehingga hasil pemeriksaan komentar belum lengkap.';
       linksSection.appendChild(emptyLinkBox);
     } else {
+      const videoLevelTarget =
+        replaceList.length === 1 &&
+        replaceList[0]?.targetName &&
+        replaceList[0].targetName !== 'Belum diketahui'
+          ? replaceList[0].targetName
+          : '';
+      const videoLevelStatus =
+        replaceList.length === 1 && replaceList[0]?.certaintyStatus
+          ? replaceList[0].certaintyStatus
+          : 'Inferred';
+
       linksList.forEach((linkItem) => {
         const dlKey = `${videoId}::${linkItem.id || linkItem.originalUrl}`;
         const lCard = document.createElement('div');
@@ -1593,46 +1604,58 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
         const badgesWrap = document.createElement('div');
         badgesWrap.className = 'flex flex-wrap items-center gap-1.5';
 
-        const catBadge = document.createElement('span');
-        catBadge.className = `px-2 py-0.5 rounded-md border border-[var(--border-ink)] text-[10px] font-black uppercase tracking-wide ${getCategoryBadgeClass(linkItem.category)}`;
-        catBadge.textContent = linkItem.categoryLabel || 'Unknown';
+        const rawRepSummary = linkItem.replaceInfo?.summaryText || '';
+        const repSummary =
+          rawRepSummary && rawRepSummary !== 'Belum diketahui'
+            ? rawRepSummary
+            : videoLevelTarget;
+        const repStatus =
+          rawRepSummary && rawRepSummary !== 'Belum diketahui'
+            ? linkItem.replaceInfo?.certaintyStatus || 'Inferred'
+            : videoLevelTarget
+              ? videoLevelStatus
+              : 'Unknown';
+
+        if (linkItem.category === 'unknown') {
+          // Ganti badge 'Unknown' berwarna dengan keterangan Replace secara langsung
+          const repTopBadge = document.createElement('span');
+          repTopBadge.className = `px-2 py-0.5 rounded-md border border-[var(--border-ink)] text-[10px] font-black uppercase tracking-wide ${
+            repSummary
+              ? getCertaintyBadgeClass(repStatus)
+              : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
+          }`;
+          repTopBadge.textContent = repSummary || 'Info Replace Belum Tertulis';
+          badgesWrap.appendChild(repTopBadge);
+        } else {
+          const catBadge = document.createElement('span');
+          catBadge.className = `px-2 py-0.5 rounded-md border border-[var(--border-ink)] text-[10px] font-black uppercase tracking-wide ${getCategoryBadgeClass(linkItem.category)}`;
+          catBadge.textContent =
+            linkItem.category === 'short_url'
+              ? 'Shortlink Video'
+              : linkItem.categoryLabel || 'Link Video';
+          badgesWrap.appendChild(catBadge);
+
+          if (repSummary) {
+            const repTopBadge = document.createElement('span');
+            repTopBadge.className = `px-2 py-0.5 rounded-md border border-[var(--border-ink)] text-[10px] font-black uppercase tracking-wide ${getCertaintyBadgeClass(repStatus)}`;
+            repTopBadge.textContent = repSummary;
+            badgesWrap.appendChild(repTopBadge);
+          }
+        }
 
         const locBadge = document.createElement('span');
         locBadge.className =
           'px-2 py-0.5 rounded-md border border-[var(--border-ink)]/40 bg-[var(--bg-surface)] text-[10px] font-bold text-[var(--text-secondary)]';
         locBadge.textContent = linkItem.sourceLocationLabel || 'Deskripsi';
-
-        badgesWrap.append(catBadge, locBadge);
-
-        if (linkItem.blockedByGate) {
-          const gateBadge = document.createElement('span');
-          gateBadge.className =
-            'px-2 py-0.5 rounded-md border border-[var(--border-ink)] bg-[var(--pop-coral)] text-[#111111] text-[10px] font-black uppercase tracking-wide';
-          gateBadge.textContent = 'Access Restricted';
-          badgesWrap.appendChild(gateBadge);
-        }
+        badgesWrap.appendChild(locBadge);
 
         lTop.append(platformBadge, badgesWrap);
 
         const origUrlEl = document.createElement('p');
-        origUrlEl.className = 'text-[11px] font-mono break-all text-[var(--text-secondary)]';
-        origUrlEl.textContent = linkItem.wasRedirected
-          ? `URL Asli: ${linkItem.originalUrl}`
-          : linkItem.originalUrl;
+        origUrlEl.className = 'text-[11px] font-mono break-all font-bold text-[var(--text-primary)]';
+        origUrlEl.textContent = linkItem.originalUrl;
 
         lCard.append(lTop, origUrlEl);
-
-        if (linkItem.wasRedirected && linkItem.resolvedUrl) {
-          const resUrlEl = document.createElement('p');
-          resUrlEl.className = 'text-[11px] font-mono break-all font-bold text-[var(--text-primary)]';
-          resUrlEl.textContent = `Tujuan Redirect: ${linkItem.resolvedUrl}`;
-          lCard.appendChild(resUrlEl);
-        }
-
-        const verifyLine = document.createElement('p');
-        verifyLine.className = 'text-[11px] font-extrabold text-[var(--text-primary)]';
-        verifyLine.textContent = `Status Verifikasi: ${linkItem.verificationLabel || 'Belum dapat diverifikasi'}`;
-        lCard.appendChild(verifyLine);
 
         const sizeStr = formatBytesReadable(linkItem.contentLength);
         if (linkItem.fileName || linkItem.fileType || sizeStr) {
@@ -1648,64 +1671,62 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
           lCard.appendChild(fileMetaEl);
         }
 
-        if (linkItem.replaceInfo) {
-          const repInfoBox = document.createElement('div');
-          repInfoBox.className = 'rounded-lg border border-[var(--border-ink)]/50 bg-[var(--bg-surface)] p-2.5 flex flex-col gap-1 text-[11px]';
+        // Keterangan Replace khusus untuk link ini
+        const repInfoBox = document.createElement('div');
+        repInfoBox.className =
+          'rounded-lg border border-[var(--border-ink)]/50 bg-[var(--bg-surface)] p-2.5 flex flex-col gap-1 text-[11px]';
 
-          const repHeader = document.createElement('div');
-          repHeader.className = 'flex flex-wrap items-center justify-between gap-1.5';
+        const repHeader = document.createElement('div');
+        repHeader.className = 'flex flex-wrap items-center justify-between gap-1.5';
 
-          const repLabel = document.createElement('span');
-          repLabel.className = 'font-black uppercase tracking-wide text-[var(--text-primary)]';
-          repLabel.textContent = `Replace Target: ${linkItem.replaceInfo.summaryText || 'Belum diketahui'}`;
+        const repLabel = document.createElement('span');
+        repLabel.className = 'font-black uppercase tracking-wide text-[var(--text-primary)]';
+        repLabel.textContent = `Keterangan Replace: ${repSummary || 'Belum disebutkan pada video'}`;
 
-          const certBadge = document.createElement('span');
-          certBadge.className = `px-2 py-0.5 rounded border border-[var(--border-ink)] text-[9px] font-black uppercase ${getCertaintyBadgeClass(linkItem.replaceInfo.certaintyStatus)}`;
-          certBadge.textContent = linkItem.replaceInfo.certaintyStatus;
+        const certBadge = document.createElement('span');
+        certBadge.className = `px-2 py-0.5 rounded border border-[var(--border-ink)] text-[9px] font-black uppercase ${getCertaintyBadgeClass(repStatus)}`;
+        certBadge.textContent = repStatus === 'Unknown' ? 'Belum Disebutkan' : repStatus;
 
-          repHeader.append(repLabel, certBadge);
-          repInfoBox.appendChild(repHeader);
+        repHeader.append(repLabel, certBadge);
+        repInfoBox.appendChild(repHeader);
 
-          if (linkItem.replaceInfo.sourceNote) {
-            const noteEl = document.createElement('span');
-            noteEl.className = 'text-[11px] font-medium text-[var(--text-secondary)]';
-            noteEl.textContent = `Sumber: ${linkItem.replaceInfo.sourceNote}`;
-            repInfoBox.appendChild(noteEl);
-          }
+        const repSourceNote =
+          linkItem.replaceInfo?.sourceNote ||
+          (repSummary
+            ? 'Mengikuti keterangan replace pada video'
+            : 'Tidak disebutkan keterangan replace pada baris link maupun metadata video');
+        const noteEl = document.createElement('span');
+        noteEl.className = 'text-[11px] font-medium text-[var(--text-secondary)]';
+        noteEl.textContent = `Sumber: ${repSourceNote}`;
+        repInfoBox.appendChild(noteEl);
 
-          if (linkItem.replaceInfo.evidenceSnippet) {
-            const snipEl = document.createElement('span');
-            snipEl.className = 'font-mono text-[10px] text-[var(--text-muted)] bg-[var(--bg-canvas)] rounded px-2 py-1 border border-[var(--border-ink)]/30 break-words';
-            snipEl.textContent = `"${linkItem.replaceInfo.evidenceSnippet}"`;
-            repInfoBox.appendChild(snipEl);
-          }
-
-          lCard.appendChild(repInfoBox);
+        if (linkItem.replaceInfo?.evidenceSnippet) {
+          const snipEl = document.createElement('span');
+          snipEl.className =
+            'font-mono text-[10px] text-[var(--text-muted)] bg-[var(--bg-canvas)] rounded px-2 py-1 border border-[var(--border-ink)]/30 break-words';
+          snipEl.textContent = `"${linkItem.replaceInfo.evidenceSnippet}"`;
+          repInfoBox.appendChild(snipEl);
         }
 
-        const secBox = document.createElement('div');
-        secBox.className = `rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold flex items-start gap-1.5 ${
-          linkItem.blockedByPrivateNetwork
-            ? 'border-red-600 bg-red-500/15 text-red-700 dark:text-red-300'
-            : linkItem.blockedByGate
-              ? 'border-[var(--border-ink)] bg-[var(--pop-coral)]/20 text-[var(--text-primary)]'
-              : 'border-[var(--border-ink)]/35 bg-[var(--pop-butter)]/35 text-[var(--text-secondary)]'
-        }`;
-        secBox.append(
-          createIcon(
-            linkItem.blockedByPrivateNetwork || linkItem.blockedByGate ? 'alert' : 'shield',
-            13,
-            'shrink-0 mt-0.5'
-          ),
-          document.createTextNode(`${linkItem.securityLabel}: ${linkItem.securityNote}`)
-        );
-        lCard.appendChild(secBox);
+        lCard.appendChild(repInfoBox);
 
-        // Progress bar area (Download Manager live status)
+        if (linkItem.blockedByPrivateNetwork) {
+          const secBox = document.createElement('div');
+          secBox.className =
+            'rounded-lg border border-red-600 bg-red-500/15 px-2.5 py-1.5 text-[11px] font-semibold flex items-start gap-1.5 text-red-700 dark:text-red-300';
+          secBox.append(
+            createIcon('alert', 13, 'shrink-0 mt-0.5'),
+            document.createTextNode(`${linkItem.securityLabel}: ${linkItem.securityNote}`)
+          );
+          lCard.appendChild(secBox);
+        }
+
+        // Progress bar area (Download Manager live status untuk Direct Download)
         const progressBox = document.createElement('div');
-        progressBox.className = 'hidden rounded-lg border border-[var(--border-ink)]/40 bg-[var(--bg-surface)] p-2.5 flex flex-col gap-1.5';
+        progressBox.className =
+          'hidden rounded-lg border border-[var(--border-ink)]/40 bg-[var(--bg-surface)] p-2.5 flex flex-col gap-1.5';
 
-        const targetHref = sanitizeHttpUrl(linkItem.resolvedUrl || linkItem.originalUrl);
+        const origHref = sanitizeHttpUrl(linkItem.originalUrl);
         const btnRow = document.createElement('div');
         btnRow.className = 'flex flex-wrap items-center gap-2 pt-0.5';
 
@@ -1715,95 +1736,63 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
           progressBox.innerHTML = '';
 
           const canDirect =
-            Boolean(targetHref) &&
+            Boolean(origHref) &&
             Boolean(linkItem.isDownloadableDirect) &&
-            !linkItem.blockedByPrivateNetwork &&
-            !linkItem.blockedByGate;
+            !linkItem.blockedByPrivateNetwork;
 
-          // 1. Download button (hanya aktif jika Direct Download terverifikasi)
-          const dlBtn = document.createElement('button');
-          dlBtn.type = 'button';
-          if (dlState?.status === 'downloading') {
-            dlBtn.className =
-              'trove-btn trove-btn-secondary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap';
-            dlBtn.append(createIcon('x', 13, 'shrink-0'), document.createTextNode('Batal Unduh'));
-            dlBtn.addEventListener('click', () => {
-              dlState.controller?.abort();
-            });
-          } else {
-            dlBtn.className = canDirect
-              ? 'trove-btn trove-btn-primary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap'
-              : 'trove-btn trove-btn-secondary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap opacity-55 cursor-not-allowed';
-            dlBtn.disabled = !canDirect;
-            dlBtn.title = canDirect
-              ? 'Unduh langsung secara aman melalui stream Trove'
-              : linkItem.blockedByGate
-                ? 'Access Restricted (CAPTCHA/Login) — gunakan Open Original Source'
-                : 'Download langsung hanya tersedia untuk link Direct Download terverifikasi';
-            dlBtn.append(
-              createIcon('download', 13, 'shrink-0'),
-              document.createTextNode(
-                dlState?.status === 'completed' ? 'Download Lagi' : 'Download'
-              )
-            );
-            if (canDirect) {
-              dlBtn.addEventListener('click', () => {
-                startDirectLinkDownload(videoId, linkItem, syncDownloadUi);
-              });
-            }
-          }
-          btnRow.appendChild(dlBtn);
-
-          // 2. Open Source / Open Original Source button
-          if (targetHref && !linkItem.blockedByPrivateNetwork) {
+          // 1. Tombol Buka Link Asli langsung dari video (tanpa link bypass/perantara)
+          if (origHref && !linkItem.blockedByPrivateNetwork) {
             const openBtn = document.createElement('a');
-            openBtn.href = targetHref;
+            openBtn.href = origHref;
             openBtn.target = '_blank';
             openBtn.rel = 'noopener noreferrer';
             openBtn.className =
-              !canDirect
-                ? 'trove-btn trove-btn-primary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap'
-                : 'trove-btn trove-btn-secondary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap';
+              'trove-btn trove-btn-primary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap';
             openBtn.append(
               createIcon('externalLink', 13, 'shrink-0'),
-              document.createTextNode(
-                linkItem.blockedByGate ? 'Open Original Source' : 'Open Source'
-              )
+              document.createTextNode('Buka Link Asli')
             );
             btnRow.appendChild(openBtn);
           }
 
-          // 3. Copy Link button
-          const copyHref = linkItem.blockedByPrivateNetwork
-            ? ''
-            : targetHref || linkItem.originalUrl;
-          if (copyHref) {
+          // 2. Download langsung hanya muncul jika URL asli merupakan direct file binary
+          if (canDirect) {
+            const dlBtn = document.createElement('button');
+            dlBtn.type = 'button';
+            if (dlState?.status === 'downloading') {
+              dlBtn.className =
+                'trove-btn trove-btn-secondary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap';
+              dlBtn.append(createIcon('x', 13, 'shrink-0'), document.createTextNode('Batal Unduh'));
+              dlBtn.addEventListener('click', () => {
+                dlState.controller?.abort();
+              });
+            } else {
+              dlBtn.className =
+                'trove-btn trove-btn-secondary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap';
+              dlBtn.append(
+                createIcon('download', 13, 'shrink-0'),
+                document.createTextNode(
+                  dlState?.status === 'completed' ? 'Download Lagi' : 'Download'
+                )
+              );
+              dlBtn.addEventListener('click', () => {
+                startDirectLinkDownload(videoId, linkItem, syncDownloadUi);
+              });
+            }
+            btnRow.appendChild(dlBtn);
+          }
+
+          // 3. Copy Link asli
+          if (origHref && !linkItem.blockedByPrivateNetwork) {
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
             copyBtn.className =
               'trove-btn trove-btn-secondary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap';
             copyBtn.append(createIcon('copy', 13, 'shrink-0'), document.createTextNode('Copy Link'));
             copyBtn.addEventListener('click', () =>
-              copyTextToClipboard(copyHref, copyBtn, 'Copy Link')
+              copyTextToClipboard(origHref, copyBtn, 'Copy Link')
             );
             btnRow.appendChild(copyBtn);
-          }
-
-          // 4. Retry button (retry download jika error, atau re-verifikasi link)
-          if (!linkItem.blockedByPrivateNetwork) {
-            const retryBtn = document.createElement('button');
-            retryBtn.type = 'button';
-            retryBtn.className =
-              'trove-btn trove-btn-secondary !min-h-[36px] !px-3 text-[11px] font-extrabold whitespace-nowrap';
-            retryBtn.append(createIcon('refresh', 13, 'shrink-0'), document.createTextNode('Retry'));
-            retryBtn.addEventListener('click', () => {
-              if (dlState && (dlState.status === 'error' || dlState.status === 'restricted') && canDirect) {
-                startDirectLinkDownload(videoId, linkItem, syncDownloadUi);
-              } else {
-                analyzeYouTubeVideo(video, { forceRefresh: true });
-              }
-            });
-            btnRow.appendChild(retryBtn);
           }
 
           // Live Download Manager Progress UI
@@ -1895,7 +1884,7 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
 
       const rCert = document.createElement('span');
       rCert.className = `px-2 py-0.5 rounded-md border border-[var(--border-ink)] text-[10px] font-black uppercase tracking-wide ${getCertaintyBadgeClass(certStatusText)}`;
-      rCert.textContent = certStatusText;
+      rCert.textContent = certStatusText === 'Unknown' ? 'Belum Disebutkan' : certStatusText;
 
       const rConf = document.createElement('span');
       rConf.className =
@@ -1920,7 +1909,7 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
         if (statusLabel) {
           const sBadge = document.createElement('span');
           sBadge.className = `px-1.5 py-0.5 rounded border border-[var(--border-ink)]/50 text-[9px] font-black uppercase ${getCertaintyBadgeClass(statusLabel)}`;
-          sBadge.textContent = statusLabel;
+          sBadge.textContent = statusLabel === 'Unknown' ? 'Belum Disebutkan' : statusLabel;
           row.appendChild(sBadge);
         }
         rCard.appendChild(row);
@@ -2064,11 +2053,11 @@ export function renderHeroSkinExplorerPanel({ lifecycle, showToast } = {}) {
       ['Cakupan Sumber', `Deskripsi video (videos.list) · ${commentScanText}`],
       [
         'Ringkasan Link',
-        `${linksList.length} link diperiksa · ${directCount} direct download siap stream · ${hostingCount} halaman hosting/repo/telegram · ${restrictedCount} access restricted · ${ssrfCount} diblokir SSRF`,
+        `${linksList.length} link asli video ditemukan · ${hostingCount} halaman hosting/repo/telegram · ${directCount} direct download siap stream · ${ssrfCount} diblokir SSRF`,
       ],
       [
-        'Perlindungan Keamanan',
-        'Validasi URL publik, blokir IP privat/localhost/port non-80/443, maks 5 redirect hop, tanpa bypass CAPTCHA, tanpa auto-download, dan tanpa eksekusi file.',
+        'Mode Tautan & Keamanan',
+        'Menampilkan tautan asli langsung dari video tanpa link bypass/perantara. URL tetap divalidasi terhadap IP privat/localhost/port non-80/443 tanpa eksekusi file otomatis.',
       ],
     ];
 

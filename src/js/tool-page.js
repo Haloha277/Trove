@@ -44,6 +44,7 @@ import { renderAnimeStudioV2Tool } from './anime-studio-v2/index.js';
 import { renderTroveAiTool } from './ai/trove-ai.js';
 import { renderFileConverterTool } from './utility/file-converter/index.js';
 import { renderToolsMiTool } from './tools/tools-mi/index.js';
+import { renderMusicSearchPlayerTool } from './music-player/index.js';
 import { makeImagePinInteractive, openPinDetailModal } from './components/pin-viewer.js';
 
 const HISTORY_PREFIX = 'trove-history-';
@@ -2105,6 +2106,7 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
       troveAi: renderTroveAiTool,
       fileConverter: renderFileConverterTool,
       toolsMi: renderToolsMiTool,
+      musicSearchPlayer: renderMusicSearchPlayerTool,
     };
     const handler = customHandlers[tool.customRenderer];
     if (handler) {

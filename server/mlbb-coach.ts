@@ -417,6 +417,10 @@ const mlbbdexHealth: SourceHealthInfo = {
   attribution: 'Mobile Legends Wiki (CC BY-SA)',
 };
 
+export function getMlbbdexHealth(): SourceHealthInfo {
+  return { ...mlbbdexHealth };
+}
+
 let backgroundRefreshStarted = false;
 
 function normalizeKey(input: string): string {
@@ -1336,7 +1340,7 @@ const ITEM_NAME_ALIASES: Record<string, string> = {
   'queens wings': 'queen-s-wings',
 };
 
-function buildItemLookup(items: NormalizedItem[]) {
+export function buildItemLookup(items: NormalizedItem[]) {
   const bySlug = new Map<string, NormalizedItem>();
   const byNormName = new Map<string, NormalizedItem>();
   for (const item of items) {
@@ -1355,7 +1359,7 @@ function buildItemLookup(items: NormalizedItem[]) {
   return { bySlug, byNormName, resolve };
 }
 
-function getHeroProfile(hero: NormalizedHeroDetail) {
+export function getHeroProfile(hero: NormalizedHeroDetail) {
   const roles = new Set(hero.roles.map((r) => r.toLowerCase()));
   const specs = new Set(hero.specialties.map((s) => s.toLowerCase()));
   const dmgType = (hero.damageType || '').toLowerCase();
@@ -2484,7 +2488,7 @@ function generateAll8BuildModes(
 // Situational Item Replacement Engine (ITEM SEBELUM -> ITEM PENGGANTI)
 // ============================================================================
 
-function formatItemEffectText(item: NormalizedItem): string {
+export function formatItemEffectText(item: NormalizedItem): string {
   const parts: string[] = [];
   if (item.bonus) parts.push(`Stat: ${item.bonus}`);
   if (item.unique) parts.push(`Unik: ${item.unique}`);

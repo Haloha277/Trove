@@ -1211,5 +1211,254 @@
   background-color: #1d4ed8;
 }
 
+/* ==========================================================================
+   Music Search & Player — Spotify-Authentic Dark Shell & Smooth Animations
+   ========================================================================== */
+
+.sp-shell {
+  --sp-bg: #121212;
+  --sp-surface: #181818;
+  --sp-surface-elevated: #242424;
+  --sp-surface-hover: #2a2a2a;
+  --sp-green: #1ed760;
+  --sp-green-hover: #1fdf64;
+  --sp-text: #ffffff;
+  --sp-text-muted: #b3b3b3;
+  --sp-text-dim: #727272;
+  --sp-border: rgba(255, 255, 255, 0.09);
+  --sp-top-tint: #1e3264;
+  --sp-mid-tint: #162038;
+  --sp-mini-bg: #1c2b4f;
+  background-color: var(--sp-bg);
+  color: var(--sp-text);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 22px 54px -18px rgba(0, 0, 0, 0.65);
+}
+
+.sp-home-wash {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--sp-top-tint) 58%, #121212) 0%,
+    #121212 290px
+  );
+  transition: background 520ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sp-nowplaying-bg {
+  background: linear-gradient(
+    180deg,
+    var(--sp-top-tint, #1e3264) 0%,
+    var(--sp-mid-tint, #162038) 44%,
+    #121212 100%
+  );
+  transition: background 540ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sp-mini-surface {
+  background: linear-gradient(
+    90deg,
+    var(--sp-mini-bg, #1c2b4f) 0%,
+    color-mix(in srgb, var(--sp-mini-bg, #1c2b4f) 76%, #0d0d0d) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 34px -8px rgba(0, 0, 0, 0.72);
+  transition: background 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sp-card-tap {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    opacity 140ms ease;
+}
+
+.sp-card-tap:active {
+  transform: scale(0.975);
+}
+
+@keyframes spViewFade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sp-view-enter {
+  animation: spViewFade 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes spSheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(40px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.sp-sheet-enter {
+  animation: spSheetSlideUp 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes spHeartPop {
+  0% {
+    transform: scale(0.75);
+  }
+  45% {
+    transform: scale(1.26);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.sp-heart-pop {
+  animation: spHeartPop 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes spShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.sp-skeleton {
+  background-color: #242424;
+  background-image: linear-gradient(
+    90deg,
+    #242424 25%,
+    #323232 50%,
+    #242424 75%
+  );
+  background-size: 200% 100%;
+  animation: spShimmer 1.5s ease-in-out infinite;
+}
+
+/* Equalizer Bars */
+.sp-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.sp-eq-bar {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--sp-green, #1ed760);
+  transform-origin: bottom;
+}
+
+.sp-eq.is-paused .sp-eq-bar:nth-child(1) { transform: scaleY(0.45); }
+.sp-eq.is-paused .sp-eq-bar:nth-child(2) { transform: scaleY(0.8); }
+.sp-eq.is-paused .sp-eq-bar:nth-child(3) { transform: scaleY(0.5); }
+
+@keyframes spEqPulse {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+
+.sp-eq.is-playing .sp-eq-bar:nth-child(1) { animation: spEqPulse 0.68s ease-in-out infinite; }
+.sp-eq.is-playing .sp-eq-bar:nth-child(2) { animation: spEqPulse 0.52s ease-in-out 0.16s infinite; }
+.sp-eq.is-playing .sp-eq-bar:nth-child(3) { animation: spEqPulse 0.62s ease-in-out 0.31s infinite; }
+
+/* Spotify Range Scrubber */
+.sp-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    #ffffff 0%,
+    #ffffff var(--range-pct, 0%),
+    rgba(255, 255, 255, 0.24) var(--range-pct, 0%),
+    rgba(255, 255, 255, 0.24) 100%
+  );
+  outline: none;
+  transition: height 120ms ease;
+}
+
+.sp-range:hover {
+  height: 5px;
+  background: linear-gradient(
+    to right,
+    #1ed760 0%,
+    #1ed760 var(--range-pct, 0%),
+    rgba(255, 255, 255, 0.28) var(--range-pct, 0%),
+    rgba(255, 255, 255, 0.28) 100%
+  );
+}
+
+.sp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.sp-range:hover::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+.sp-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.sp-lyric-line {
+  transition: color 200ms ease, opacity 200ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sp-browse-tile-art {
+  transform: rotate(24deg) translate(14%, 14%);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.45);
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sp-browse-tile:hover .sp-browse-tile-art {
+  transform: rotate(18deg) translate(10%, 10%) scale(1.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-view-enter,
+  .sp-sheet-enter,
+  .sp-heart-pop,
+  .sp-skeleton,
+  .sp-eq.is-playing .sp-eq-bar {
+    animation: none !important;
+  }
+  .sp-home-wash,
+  .sp-nowplaying-bg,
+  .sp-mini-surface,
+  .sp-card-tap,
+  .sp-lyric-line,
+  .sp-browse-tile-art {
+    transition: none !important;
+  }
+}
+
+
 
 
