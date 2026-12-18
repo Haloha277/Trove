@@ -21,6 +21,9 @@ export const DEFAULT_YT_SETTINGS = {
   lyricsAutoScroll: true,
   lyricsFontSize: /** @type {'sm' | 'md' | 'lg'} */ ('md'),
   preferredViewMode: /** @type {'audio' | 'video'} */ ('audio'),
+  lyricAnimStyle: /** @type {'word' | 'line'} */ ('word'),
+  kineticLyrics: true,
+  weyvMode: false,
 };
 
 const listeners = new Set();
@@ -455,6 +458,12 @@ export function getYtSettings() {
     preferredViewMode: ['audio', 'video'].includes(raw.preferredViewMode)
       ? raw.preferredViewMode
       : DEFAULT_YT_SETTINGS.preferredViewMode,
+    lyricAnimStyle: raw.lyricAnimStyle === 'line' ? 'line' : DEFAULT_YT_SETTINGS.lyricAnimStyle,
+    kineticLyrics:
+      typeof raw.kineticLyrics === 'boolean'
+        ? raw.kineticLyrics
+        : DEFAULT_YT_SETTINGS.kineticLyrics,
+    weyvMode: typeof raw.weyvMode === 'boolean' ? raw.weyvMode : DEFAULT_YT_SETTINGS.weyvMode,
   };
 }
 
@@ -477,6 +486,9 @@ export function updateYtSettings(patch) {
     preferredViewMode: ['audio', 'video'].includes(merged.preferredViewMode)
       ? merged.preferredViewMode
       : 'audio',
+    lyricAnimStyle: merged.lyricAnimStyle === 'line' ? 'line' : 'word',
+    kineticLyrics: Boolean(merged.kineticLyrics),
+    weyvMode: Boolean(merged.weyvMode),
   };
   writeJson(KEYS.settings, sanitized);
   return sanitized;

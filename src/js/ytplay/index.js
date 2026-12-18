@@ -2145,6 +2145,36 @@ export function renderYtPlayTool({ headerCard, showToast }) {
 
     card.appendChild(
       makeSegmentedRow(
+        'Mode animasi lirik',
+        'Pilih animasi sorotan per kata (karaoke) atau transisi halus per baris.',
+        [
+          { value: 'word', label: 'Kata per Kata' },
+          { value: 'line', label: 'Baris per Baris' },
+        ],
+        settings.lyricAnimStyle === 'line' ? 'line' : 'word',
+        (val) => {
+          updateYtSettings({ lyricAnimStyle: val });
+          showToast(
+            `Animasi lirik diubah ke ${val === 'word' ? 'Kata per Kata' : 'Baris per Baris'}`
+          );
+        }
+      )
+    );
+
+    card.appendChild(
+      makeToggleRow(
+        'Tipografi kinetik lirik',
+        'Animasikan lirik secara dinamis mengikuti ketukan dan intensitas emosi lagu.',
+        settings.kineticLyrics !== false,
+        () => {
+          updateYtSettings({ kineticLyrics: !(settings.kineticLyrics !== false) });
+          showToast('Tipografi kinetik diperbarui');
+        }
+      )
+    );
+
+    card.appendChild(
+      makeSegmentedRow(
         'Ukuran huruf tampilan lirik',
         'Atur kenyamanan membaca lirik saat lagu diputar.',
         [

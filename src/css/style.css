@@ -733,16 +733,88 @@
   cursor: pointer;
 }
 
-.ytplay-lyric-line {
-  transition: opacity 220ms ease, transform 240ms cubic-bezier(0.16, 1, 0.3, 1), color 220ms ease;
+.ytplay-lyric-line,
+.sp-lyric-line {
+  will-change: transform, opacity;
+  transform-origin: left center;
+  transition:
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 280ms ease;
+}
+
+.ytplay-lyric-line[data-lyric-state='active'],
+.sp-lyric-line[data-lyric-state='active'] {
+  opacity: 1;
+  color: #ffffff;
+  transform: translate3d(0, 0, 0) scale(1.03);
+}
+
+.ytplay-lyric-line[data-lyric-state='next'],
+.sp-lyric-line[data-lyric-state='next'] {
+  opacity: 0.72;
+  color: rgba(255, 255, 255, 0.92);
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.ytplay-lyric-line[data-lyric-state='upcoming'],
+.sp-lyric-line[data-lyric-state='upcoming'] {
+  opacity: 0.56;
+  color: rgba(255, 255, 255, 0.85);
+  transform: translate3d(0, 0, 0) scale(0.99);
+}
+
+.ytplay-lyric-line[data-lyric-state='past'],
+.sp-lyric-line[data-lyric-state='past'] {
+  opacity: 0.42;
+  color: rgba(255, 255, 255, 0.78);
+  transform: translate3d(0, -1px, 0) scale(0.985);
+}
+
+.ytplay-lyric-line:hover,
+.sp-lyric-line:hover {
+  opacity: 0.95;
+}
+
+.trove-lyric-sub {
+  transition:
+    opacity 300ms ease,
+    color 280ms ease,
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: troveLyricSubEnter 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes troveLyricSubEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sp-lyric-preview-window {
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 14%, #000 84%, transparent 100%);
+}
+
+.sp-lyric-preview-window::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ytplay-shell,
   .ytplay-player-backdrop,
   .ytplay-mini-surface,
-  .ytplay-lyric-line {
+  .ytplay-lyric-line,
+  .sp-lyric-line,
+  .trove-lyric-sub {
     transition: none !important;
+    animation: none !important;
   }
 }
 
@@ -1427,8 +1499,8 @@
   cursor: pointer;
 }
 
-.sp-lyric-line {
-  transition: color 200ms ease, opacity 200ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+.sp-lyric-line-legacy-noop {
+  /* Smooth rules defined globally alongside .ytplay-lyric-line */
 }
 
 .sp-browse-tile-art {
@@ -1441,11 +1513,135 @@
   transform: rotate(18deg) translate(10%, 10%) scale(1.05);
 }
 
+/* HD Cover Ambient Glow & Spinning Vinyl Disc */
+.sp-ambient-glow {
+  position: absolute;
+  inset: -14%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 45%,
+    color-mix(in srgb, var(--sp-top-tint, #1e3264) 85%, #1ed760 15%) 0%,
+    color-mix(in srgb, var(--sp-mid-tint, #162038) 70%, transparent) 48%,
+    transparent 74%
+  );
+  filter: blur(28px);
+  opacity: var(--sp-glow-opacity, 0.55);
+  transform: scale(var(--sp-glow-scale, 1));
+  pointer-events: none;
+  transition: transform 140ms ease-out, opacity 240ms ease;
+}
+
+@keyframes spVinylRotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sp-vinyl-disc {
+  position: relative;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at center, rgba(255, 255, 255, 0.08) 0 18%, transparent 18.5%),
+    repeating-radial-gradient(
+      circle at center,
+      rgba(255, 255, 255, 0.045) 0 1.5px,
+      rgba(10, 10, 12, 0.96) 1.5px 5px
+    ),
+    radial-gradient(circle at 28% 22%, rgba(255, 255, 255, 0.14), transparent 45%),
+    #0b0b0d;
+  box-shadow:
+    0 22px 52px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 2px rgba(255, 255, 255, 0.08);
+  animation: spVinylRotate 14s linear infinite;
+  animation-play-state: paused;
+}
+
+.sp-vinyl-disc.is-spinning {
+  animation-play-state: running;
+}
+
+.sp-vinyl-spindle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #121212;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85);
+  z-index: 3;
+}
+
+/* Equalizer Band Sliders */
+.sp-eq-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    #1ed760 0%,
+    #1ed760 var(--eq-pct, 50%),
+    rgba(255, 255, 255, 0.18) var(--eq-pct, 50%),
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  outline: none;
+}
+
+.sp-eq-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #1ed760;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.sp-eq-range::-webkit-slider-thumb:hover {
+  transform: scale(1.16);
+}
+
+.sp-eq-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #1ed760;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+/* Subtle dark scrollbar for Desktop Side Panel */
+.sp-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sp-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sp-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+.sp-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sp-view-enter,
   .sp-sheet-enter,
   .sp-heart-pop,
   .sp-skeleton,
+  .sp-vinyl-disc,
   .sp-eq.is-playing .sp-eq-bar {
     animation: none !important;
   }
@@ -1454,11 +1650,32 @@
   .sp-mini-surface,
   .sp-card-tap,
   .sp-lyric-line,
+  .sp-ambient-glow,
   .sp-browse-tile-art {
     transition: none !important;
   }
 }
 
+/* YouTube Tool Dark Utilities */
+.yt-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.yt-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 
+@keyframes ytShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
 
-
+.yt-shimmer {
+  background: linear-gradient(90deg, #1f1f1f 25%, #2b2b2b 50%, #1f1f1f 75%);
+  background-size: 200% 100%;
+  animation: ytShimmer 1.4s ease-in-out infinite;
+}

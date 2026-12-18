@@ -1,4 +1,14 @@
 import { createIcon } from '../icons.js';
+import {
+  createTranslationPillControl,
+  fetchSongMeaning,
+  formatLyricClock,
+  getCachedLyricsTranslation,
+  loadLyricsPrefs,
+  renderSongMeaningView,
+  saveLyricsPrefs,
+  translateLyricsLines,
+} from '../shared/lyrics-ai.js';
 import { applyPaletteToElement, extractArtworkPalette } from './color.js';
 import { fetchLyricsForTrack, findActiveLyricIndex } from './lyrics.js';
 import { formatTimeSeconds, normalizeTrack, searchMusic } from './search.js';
@@ -58,6 +68,8 @@ let currentPalette = null;
 let lastPaletteThumb = '';
 let mixAbortController = null;
 let lyricsAbortController = null;
+let translateAbortController = null;
+let meaningAbortController = null;
 
 const stateSubscribers = new Set();
 
@@ -1294,10 +1306,12 @@ export function openTrackActionSheet(
 }
 
 // ---------------------------------------------------------------------------
-// Lyrics View Overlay (Modular LRCLIB Synced & Plain Lyrics)
+// Lyrics View Overlay (Smooth Synced Lyrics + Translation + Makna Lagu)
 // ---------------------------------------------------------------------------
 
 let lyricsRefs = null;
+const initLyricsPrefs = loadLyricsPrefs();
+
 let lyricsSessionState = {
   trackVideoId: '',
   status: /** @type {'idle' | 'loading' | 'synced' | 'plain' | 'instrumental' | 'unavailable' | 'error'} */ ('idle'),
@@ -1308,32 +1322,66 @@ let lyricsSessionState = {
   activeIdx: -1,
   userScrolling: false,
   userScrollTimer: null,
+  viewTab: /** @type {'lyrics' | 'meaning'} */ ('lyrics'),
+  translationEnabled: initLyricsPrefs.translationEnabled,
+  translationLang: initLyricsPrefs.translationLang,
+  translationLoading: false,
+  translationError: '',
+  translatedLines: /** @type {string[]} */ ([]),
+  translatedTrackKey: '',
+  meaningLoading: false,
+  meaningError: '',
+  meaningData: /** @type {any} */ (null),
+  meaningTrackKey: '',
 };
+
+function getYtLyricSizeClasses() {
+  const sizeKey = getYtSettings().lyricsFontSize || 'md';
+  if (sizeKey === 'sm') {
+    return { primary: 'text-lg sm:text-xl', sub: 'text-sm sm:text-[15px]' };
+  }
+  if (sizeKey === 'lg') {
+    return { primary: 'text-2xl sm:text-3xl', sub: 'text-base sm:text-lg' };
+  }
+  return { primary: 'text-[21px] sm:text-2xl', sub: 'text-[14px] sm:text-base' };
+}
+
+function getYtLyricStateAttr(index, activeIdx) {
+  if (activeIdx < 0) return 'upcoming';
+  if (index === activeIdx) return 'active';
+  if (index < activeIdx) return 'past';
+  if (index === activeIdx + 1) return 'next';
+  return 'upcoming';
+}
 
 function syncLyricsActiveLine() {
   if (!state.lyricsOpen || !lyricsRefs) return;
+  if (lyricsSessionState.viewTab !== 'lyrics') return;
   if (lyricsSessionState.status !== 'synced' || lyricsSessionState.lines.length === 0) return;
 
   const idx = findActiveLyricIndex(lyricsSessionState.lines, state.currentTime);
   if (idx === lyricsSessionState.activeIdx) return;
 
-  const prevIdx = lyricsSessionState.activeIdx;
   lyricsSessionState.activeIdx = idx;
 
   const rowEls = lyricsRefs.lineButtons;
-  if (prevIdx >= 0 && rowEls[prevIdx]) {
-    rowEls[prevIdx].dataset.active = 'false';
-    rowEls[prevIdx].className = getLyricLineClass(false, prevIdx < idx);
+  for (let i = 0; i < rowEls.length; i++) {
+    const lineState = getYtLyricStateAttr(i, idx);
+    rowEls[i].dataset.active = String(i === idx);
+    rowEls[i].dataset.lyricState = lineState;
+    const subEl = rowEls[i].querySelector('.trove-lyric-sub');
+    if (subEl) {
+      subEl.className =
+        `trove-lyric-sub font-semibold leading-snug ${getYtLyricSizeClasses().sub} ` +
+        (lineState === 'active'
+          ? 'text-white/95'
+          : lineState === 'next'
+            ? 'text-white/75'
+            : 'text-white/60');
+    }
   }
 
   if (idx >= 0 && rowEls[idx]) {
-    for (let i = 0; i < rowEls.length; i++) {
-      const isAct = i === idx;
-      const isPast = i < idx;
-      rowEls[i].dataset.active = String(isAct);
-      rowEls[i].className = getLyricLineClass(isAct, isPast);
-    }
-
     const settings = getYtSettings();
     if (settings.lyricsAutoScroll && !lyricsSessionState.userScrolling) {
       rowEls[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1341,21 +1389,217 @@ function syncLyricsActiveLine() {
   }
 }
 
-function getLyricLineClass(isActive, isPast) {
-  const sizeKey = getYtSettings().lyricsFontSize || 'md';
-  const sizeClass =
-    sizeKey === 'sm'
-      ? 'text-base sm:text-lg'
-      : sizeKey === 'lg'
-        ? 'text-2xl sm:text-3xl'
-        : 'text-xl sm:text-2xl';
-
-  if (isActive) {
-    return `ytplay-lyric-line text-left w-full py-2 px-3 rounded-2xl font-extrabold leading-snug text-white bg-white/[0.07] ${sizeClass} cursor-pointer`;
+function getYtActiveRawLines() {
+  if (lyricsSessionState.status === 'synced' && lyricsSessionState.lines.length > 0) {
+    return lyricsSessionState.lines.map((l) => l.text);
   }
-  return `ytplay-lyric-line text-left w-full py-1.5 px-3 rounded-2xl font-bold leading-snug ${
-    isPast ? 'text-white/40' : 'text-white/55'
-  } hover:text-white/90 ${sizeClass} cursor-pointer`;
+  if (lyricsSessionState.status === 'plain' && lyricsSessionState.plainLines.length > 0) {
+    return lyricsSessionState.plainLines;
+  }
+  return [];
+}
+
+function patchYtLyricSubtitles() {
+  if (!lyricsRefs || lyricsSessionState.viewTab !== 'lyrics') return;
+  const track = state.queue[state.currentIndex];
+  const sizes = getYtLyricSizeClasses();
+  const showTrans =
+    lyricsSessionState.translationEnabled &&
+    lyricsSessionState.translatedLines.length > 0 &&
+    lyricsSessionState.translatedTrackKey.startsWith(
+      `${track?.videoId || ''}::${lyricsSessionState.translationLang}::`
+    );
+
+  if (lyricsSessionState.status === 'synced' && Array.isArray(lyricsRefs.lineButtons)) {
+    lyricsRefs.lineButtons.forEach((btn, idx) => {
+      const lineState = getYtLyricStateAttr(idx, lyricsSessionState.activeIdx);
+      const existingSub = btn.querySelector('.trove-lyric-sub');
+      const translatedText = showTrans ? lyricsSessionState.translatedLines[idx] : '';
+      if (translatedText && translatedText.trim()) {
+        const cls =
+          `trove-lyric-sub font-semibold leading-snug ${sizes.sub} ` +
+          (lineState === 'active'
+            ? 'text-white/95'
+            : lineState === 'next'
+              ? 'text-white/75'
+              : 'text-white/60');
+        if (existingSub) {
+          existingSub.className = cls;
+          existingSub.textContent = translatedText;
+        } else {
+          const subSpan = document.createElement('span');
+          subSpan.className = cls;
+          subSpan.textContent = translatedText;
+          btn.appendChild(subSpan);
+        }
+      } else if (existingSub) {
+        existingSub.remove();
+      }
+    });
+    return;
+  }
+
+  if (lyricsSessionState.status === 'plain' && Array.isArray(lyricsRefs.plainRows)) {
+    lyricsRefs.plainRows.forEach((row, idx) => {
+      const rawLine = lyricsSessionState.plainLines[idx] || '';
+      const existingSub = row.querySelector('.trove-lyric-sub');
+      const translatedText = showTrans ? lyricsSessionState.translatedLines[idx] : '';
+      if (rawLine.trim() && translatedText && translatedText.trim()) {
+        if (existingSub) {
+          existingSub.className = `trove-lyric-sub font-semibold leading-snug text-white/65 ${sizes.sub}`;
+          existingSub.textContent = translatedText;
+        } else {
+          const sub = document.createElement('p');
+          sub.className = `trove-lyric-sub font-semibold leading-snug text-white/65 ${sizes.sub}`;
+          sub.textContent = translatedText;
+          row.appendChild(sub);
+        }
+      } else if (existingSub) {
+        existingSub.remove();
+      }
+    });
+  }
+}
+
+let ytPrewarmTimer = null;
+
+function prewarmYtLyricsTranslation() {
+  if (ytPrewarmTimer) {
+    clearTimeout(ytPrewarmTimer);
+    ytPrewarmTimer = null;
+  }
+  const track = state.queue[state.currentIndex];
+  const rawLines = getYtActiveRawLines();
+  if (!track || rawLines.length === 0) return;
+
+  const lang = lyricsSessionState.translationLang || 'id';
+  const cached = getCachedLyricsTranslation(track.videoId, track.title, rawLines, lang);
+  if (cached) return;
+
+  const trackIdSnapshot = track.videoId;
+  ytPrewarmTimer = setTimeout(() => {
+    ytPrewarmTimer = null;
+    if (state.queue[state.currentIndex]?.videoId !== trackIdSnapshot) return;
+    translateLyricsLines({
+      trackKey: trackIdSnapshot,
+      title: track.title,
+      artist: track.authorName,
+      lines: rawLines,
+      targetLang: lang,
+    }).catch(() => {
+      // Silent background pre-warm
+    });
+  }, 120);
+}
+
+async function ensureYtLyricsTranslation() {
+  const track = state.queue[state.currentIndex];
+  const rawLines = getYtActiveRawLines();
+  if (!track || !lyricsSessionState.translationEnabled || rawLines.length === 0) return;
+
+  const key = `${track.videoId}::${lyricsSessionState.translationLang}::${rawLines.length}`;
+  if (
+    lyricsSessionState.translatedTrackKey === key &&
+    lyricsSessionState.translatedLines.length === rawLines.length
+  ) {
+    patchYtLyricSubtitles();
+    renderLyricsTranslationControl();
+    return;
+  }
+
+  // Instant 0ms reveal from pre-warmed client cache
+  const cached = getCachedLyricsTranslation(
+    track.videoId,
+    track.title,
+    rawLines,
+    lyricsSessionState.translationLang
+  );
+  if (cached && Array.isArray(cached.translations)) {
+    lyricsSessionState.translatedLines = cached.translations;
+    lyricsSessionState.translatedTrackKey = key;
+    lyricsSessionState.translationLoading = false;
+    patchYtLyricSubtitles();
+    renderLyricsTranslationControl();
+    return;
+  }
+
+  if (translateAbortController) translateAbortController.abort();
+  translateAbortController = new AbortController();
+
+  lyricsSessionState.translationLoading = true;
+  lyricsSessionState.translationError = '';
+  renderLyricsTranslationControl();
+
+  try {
+    const res = await translateLyricsLines({
+      trackKey: track.videoId,
+      title: track.title,
+      artist: track.authorName,
+      lines: rawLines,
+      targetLang: lyricsSessionState.translationLang,
+      signal: translateAbortController.signal,
+    });
+    if (!state.lyricsOpen || state.queue[state.currentIndex]?.videoId !== track.videoId) return;
+
+    lyricsSessionState.translatedLines = res.translations;
+    lyricsSessionState.translatedTrackKey = key;
+    lyricsSessionState.translationLoading = false;
+    patchYtLyricSubtitles();
+    renderLyricsTranslationControl();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    if (!state.lyricsOpen) return;
+    lyricsSessionState.translationLoading = false;
+    lyricsSessionState.translationError =
+      err instanceof Error ? err.message : 'Gagal menerjemahkan lirik.';
+    renderLyricsTranslationControl();
+    notifyToast(lyricsSessionState.translationError, 'error');
+  }
+}
+
+async function ensureYtSongMeaning(bypassCache = false) {
+  const track = state.queue[state.currentIndex];
+  if (!track) return;
+
+  const key = `${track.videoId}::${lyricsSessionState.translationLang}`;
+  if (!bypassCache && lyricsSessionState.meaningTrackKey === key && lyricsSessionState.meaningData) {
+    return;
+  }
+
+  if (meaningAbortController) meaningAbortController.abort();
+  meaningAbortController = new AbortController();
+
+  lyricsSessionState.meaningLoading = true;
+  lyricsSessionState.meaningError = '';
+  renderLyricsBody();
+
+  const rawLines = getYtActiveRawLines();
+  const lyricsText = rawLines.join('\n');
+
+  try {
+    const meaning = await fetchSongMeaning({
+      trackKey: track.videoId,
+      title: track.title,
+      artist: track.authorName,
+      lyricsText,
+      targetLang: lyricsSessionState.translationLang,
+      signal: meaningAbortController.signal,
+      bypassCache,
+    });
+    if (!state.lyricsOpen || state.queue[state.currentIndex]?.videoId !== track.videoId) return;
+
+    lyricsSessionState.meaningData = meaning;
+    lyricsSessionState.meaningTrackKey = key;
+    lyricsSessionState.meaningLoading = false;
+    renderLyricsBody();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    if (!state.lyricsOpen) return;
+    lyricsSessionState.meaningLoading = false;
+    lyricsSessionState.meaningError =
+      err instanceof Error ? err.message : 'Makna lagu belum tersedia saat ini.';
+    renderLyricsBody();
+  }
 }
 
 async function loadLyricsForCurrentTrack(bypassCache = false) {
@@ -1363,8 +1607,11 @@ async function loadLyricsForCurrentTrack(bypassCache = false) {
   if (!track) return;
 
   if (lyricsAbortController) lyricsAbortController.abort();
+  if (translateAbortController) translateAbortController.abort();
+  if (meaningAbortController) meaningAbortController.abort();
   lyricsAbortController = new AbortController();
 
+  const prevPrefs = loadLyricsPrefs();
   lyricsSessionState = {
     trackVideoId: track.videoId,
     status: 'loading',
@@ -1375,8 +1622,23 @@ async function loadLyricsForCurrentTrack(bypassCache = false) {
     activeIdx: -1,
     userScrolling: false,
     userScrollTimer: null,
+    viewTab: lyricsSessionState.viewTab || 'lyrics',
+    translationEnabled: prevPrefs.translationEnabled,
+    translationLang: prevPrefs.translationLang,
+    translationLoading: false,
+    translationError: '',
+    translatedLines: [],
+    translatedTrackKey: '',
+    meaningLoading: false,
+    meaningError: '',
+    meaningData: null,
+    meaningTrackKey: '',
   };
   renderLyricsBody();
+
+  if (lyricsSessionState.viewTab === 'meaning') {
+    ensureYtSongMeaning(false);
+  }
 
   try {
     const res = await fetchLyricsForTrack(track, {
@@ -1393,6 +1655,17 @@ async function loadLyricsForCurrentTrack(bypassCache = false) {
     lyricsSessionState.activeIdx = -1;
     renderLyricsBody();
     syncLyricsActiveLine();
+
+    if (getYtActiveRawLines().length > 0) {
+      if (lyricsSessionState.translationEnabled) {
+        ensureYtLyricsTranslation();
+      } else {
+        prewarmYtLyricsTranslation();
+      }
+    }
+    if (lyricsSessionState.viewTab === 'meaning' && !lyricsSessionState.meaningData && !lyricsSessionState.meaningLoading) {
+      ensureYtSongMeaning(false);
+    }
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
     if (!state.lyricsOpen) return;
@@ -1403,36 +1676,133 @@ async function loadLyricsForCurrentTrack(bypassCache = false) {
   }
 }
 
+function renderLyricsTranslationControl() {
+  if (!lyricsRefs?.translateSlot) return;
+  const slot = lyricsRefs.translateSlot;
+  slot.innerHTML = '';
+
+  const hasText = getYtActiveRawLines().length > 0;
+  if (!hasText || lyricsSessionState.viewTab !== 'lyrics') {
+    slot.classList.add('hidden');
+    return;
+  }
+  slot.classList.remove('hidden');
+
+  const ctrl = createTranslationPillControl({
+    enabled: lyricsSessionState.translationEnabled,
+    langCode: lyricsSessionState.translationLang,
+    loading: lyricsSessionState.translationLoading,
+    popoverDirection: 'up',
+    createIcon,
+    onToggle: () => {
+      const nextEnabled = !lyricsSessionState.translationEnabled;
+      lyricsSessionState.translationEnabled = nextEnabled;
+      saveLyricsPrefs({ translationEnabled: nextEnabled });
+      if (nextEnabled) {
+        ensureYtLyricsTranslation();
+      } else {
+        patchYtLyricSubtitles();
+        renderLyricsTranslationControl();
+      }
+    },
+    onSelectLang: (code) => {
+      lyricsSessionState.translationEnabled = true;
+      lyricsSessionState.translationLang = code;
+      lyricsSessionState.translatedLines = [];
+      lyricsSessionState.translatedTrackKey = '';
+      saveLyricsPrefs({ translationEnabled: true, translationLang: code });
+      ensureYtLyricsTranslation();
+    },
+  });
+
+  slot.appendChild(ctrl);
+}
+
+function renderLyricsTabBar() {
+  if (!lyricsRefs) return;
+  const { tabLyricsBtn, tabMeaningBtn } = lyricsRefs;
+  const isMeaning = lyricsSessionState.viewTab === 'meaning';
+
+  tabLyricsBtn.className =
+    'px-4 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-all ' +
+    (!isMeaning ? 'bg-white text-[#120b08] shadow' : 'text-white/75 hover:text-white');
+  tabMeaningBtn.className =
+    'px-4 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-all inline-flex items-center gap-1.5 ' +
+    (isMeaning ? 'bg-white text-[#120b08] shadow' : 'text-white/75 hover:text-white');
+}
+
 function renderLyricsBody() {
   if (!lyricsRefs) return;
-  const { bodyEl, thumbEl, titleEl, artistEl, followBtn, autoScrollBtn, providerEl } = lyricsRefs;
+  const { bodyEl, titleEl, artistEl, followBtn, autoScrollMenuLabel, providerEl } = lyricsRefs;
   const track = state.queue[state.currentIndex];
   if (track) {
-    if (thumbEl.src !== track.thumbnail) thumbEl.src = track.thumbnail;
     titleEl.textContent = track.title;
     artistEl.textContent = track.authorName;
   }
 
+  renderLyricsTabBar();
+  renderLyricsTranslationControl();
+
   const settings = getYtSettings();
-  autoScrollBtn.textContent = settings.lyricsAutoScroll ? 'Auto-scroll: Aktif' : 'Auto-scroll: Mati';
-  autoScrollBtn.className = settings.lyricsAutoScroll
-    ? 'px-3 py-1.5 rounded-full bg-white text-[#120b08] text-[11px] font-extrabold cursor-pointer transition'
-    : 'px-3 py-1.5 rounded-full bg-white/10 text-white/80 text-[11px] font-bold hover:bg-white/20 cursor-pointer transition';
+  if (autoScrollMenuLabel) {
+    autoScrollMenuLabel.textContent = settings.lyricsAutoScroll
+      ? 'Auto-scroll: Aktif'
+      : 'Auto-scroll: Mati';
+  }
 
   followBtn.classList.toggle(
     'hidden',
-    !(lyricsSessionState.status === 'synced' && lyricsSessionState.userScrolling)
+    !(
+      lyricsSessionState.viewTab === 'lyrics' &&
+      lyricsSessionState.status === 'synced' &&
+      lyricsSessionState.userScrolling
+    )
   );
 
   bodyEl.innerHTML = '';
   lyricsRefs.lineButtons = [];
+  lyricsRefs.plainRows = [];
+
+  if (lyricsSessionState.viewTab === 'meaning') {
+    providerEl.textContent = 'Makna Lagu · Analisis Lirik & Konteks';
+    renderSongMeaningView({
+      container: bodyEl,
+      loading: lyricsSessionState.meaningLoading,
+      error: lyricsSessionState.meaningError,
+      meaning: lyricsSessionState.meaningData,
+      langCode: lyricsSessionState.translationLang,
+      syncedLines: lyricsSessionState.lines,
+      createIcon,
+      onChangeLang: (code) => {
+        lyricsSessionState.translationLang = code;
+        saveLyricsPrefs({ translationLang: code });
+        ensureYtSongMeaning(false);
+      },
+      onRetry: () => ensureYtSongMeaning(true),
+      onJumpToTime: (sec) => {
+        lyricsSessionState.viewTab = 'lyrics';
+        lyricsSessionState.userScrolling = false;
+        renderLyricsBody();
+        seekTo(sec);
+      },
+    });
+    return;
+  }
+
+  const sizes = getYtLyricSizeClasses();
+  const showTrans =
+    lyricsSessionState.translationEnabled &&
+    lyricsSessionState.translatedLines.length > 0 &&
+    lyricsSessionState.translatedTrackKey.startsWith(
+      `${track?.videoId || ''}::${lyricsSessionState.translationLang}::`
+    );
 
   if (lyricsSessionState.status === 'loading') {
     const skel = document.createElement('div');
-    skel.className = 'flex flex-col gap-4 py-8 max-w-xl mx-auto w-full';
+    skel.className = 'flex flex-col gap-5 py-8 max-w-2xl mx-auto w-full';
     for (let i = 0; i < 8; i++) {
       const bar = document.createElement('div');
-      bar.className = `h-6 rounded-lg bg-white/10 animate-pulse ${
+      bar.className = `h-7 rounded-lg bg-white/10 animate-pulse ${
         i % 3 === 0 ? 'w-3/4' : i % 2 === 0 ? 'w-5/6' : 'w-2/3'
       }`;
       skel.appendChild(bar);
@@ -1443,16 +1813,34 @@ function renderLyricsBody() {
   }
 
   if (lyricsSessionState.status === 'synced' && lyricsSessionState.lines.length > 0) {
-    const badge = document.createElement('div');
-    badge.className = 'mb-3 flex items-center gap-2 text-[11px] font-bold text-emerald-300/90';
-    badge.textContent = 'Lirik Tersinkronisasi · Ketuk baris untuk melompat ke bagian lagu';
-    bodyEl.appendChild(badge);
-
-    lyricsSessionState.lines.forEach((line) => {
+    lyricsSessionState.lines.forEach((line, idx) => {
+      const lineState = getYtLyricStateAttr(idx, lyricsSessionState.activeIdx);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = getLyricLineClass(false, false);
-      btn.textContent = line.text;
+      btn.dataset.lyricState = lineState;
+      btn.dataset.active = String(idx === lyricsSessionState.activeIdx);
+      btn.className =
+        'ytplay-lyric-line text-left w-full py-2 px-1 rounded-xl font-extrabold leading-snug cursor-pointer flex flex-col gap-1';
+
+      const mainSpan = document.createElement('span');
+      mainSpan.className = `${sizes.primary} leading-[1.25]`;
+      mainSpan.textContent = line.text;
+      btn.appendChild(mainSpan);
+
+      const translatedText = showTrans ? lyricsSessionState.translatedLines[idx] : '';
+      if (translatedText && translatedText.trim()) {
+        const subSpan = document.createElement('span');
+        subSpan.className =
+          `trove-lyric-sub font-semibold leading-snug ${sizes.sub} ` +
+          (lineState === 'active'
+            ? 'text-white/95'
+            : lineState === 'next'
+              ? 'text-white/75'
+              : 'text-white/60');
+        subSpan.textContent = translatedText;
+        btn.appendChild(subSpan);
+      }
+
       btn.addEventListener('click', () => {
         lyricsSessionState.userScrolling = false;
         followBtn.classList.add('hidden');
@@ -1464,23 +1852,29 @@ function renderLyricsBody() {
   } else if (lyricsSessionState.status === 'plain' && lyricsSessionState.plainLines.length > 0) {
     const note = document.createElement('p');
     note.className =
-      'mb-4 px-3 py-2 rounded-xl bg-white/[0.07] border border-white/10 text-xs font-semibold text-white/75';
+      'mb-3 text-xs font-semibold text-white/60';
     note.textContent = 'Lirik statis (tanpa timestamp sinkronisasi).';
     bodyEl.appendChild(note);
 
-    const sizeKey = settings.lyricsFontSize || 'md';
-    const sizeCls =
-      sizeKey === 'sm'
-        ? 'text-base sm:text-lg'
-        : sizeKey === 'lg'
-          ? 'text-xl sm:text-2xl'
-          : 'text-lg sm:text-xl';
+    lyricsSessionState.plainLines.forEach((ln, idx) => {
+      const row = document.createElement('div');
+      row.className = 'py-1.5 px-1 flex flex-col gap-0.5';
 
-    lyricsSessionState.plainLines.forEach((ln) => {
       const p = document.createElement('p');
-      p.className = `py-1 px-1 font-bold leading-relaxed text-white/85 ${sizeCls}`;
+      p.className = `font-extrabold leading-snug text-white/90 ${sizes.primary}`;
       p.textContent = ln.trim() ? ln : '\u00A0';
-      bodyEl.appendChild(p);
+      row.appendChild(p);
+
+      const translatedText = showTrans ? lyricsSessionState.translatedLines[idx] : '';
+      if (ln.trim() && translatedText && translatedText.trim()) {
+        const sub = document.createElement('p');
+        sub.className = `trove-lyric-sub font-semibold leading-snug text-white/65 ${sizes.sub}`;
+        sub.textContent = translatedText;
+        row.appendChild(sub);
+      }
+
+      lyricsRefs.plainRows.push(row);
+      bodyEl.appendChild(row);
     });
   } else if (lyricsSessionState.status === 'instrumental') {
     const box = document.createElement('div');
@@ -1523,7 +1917,7 @@ function renderLyricsBody() {
     const p = document.createElement('p');
     p.className = 'text-xs sm:text-sm text-white/60';
     p.textContent =
-      'Coba muat ulang pencarian lirik atau putar versi rilisan resmi lagu ini.';
+      'Coba muat ulang pencarian lirik atau buka tab Makna Lagu untuk membaca cerita lagu.';
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className =
@@ -1535,7 +1929,7 @@ function renderLyricsBody() {
   }
 
   const provName = lyricsSessionState.provider?.name || 'LRCLIB';
-  providerEl.textContent = `Sumber lirik: ${provName} (lrclib.net)`;
+  providerEl.textContent = `Sumber lirik: ${provName}`;
 }
 
 export function openLyricsView() {
@@ -1566,83 +1960,164 @@ export function openLyricsView() {
   document.addEventListener('keydown', onKey);
   document.body.style.overflow = 'hidden';
 
-  // Header
+  // Header matching Spotify reference screenshot (Chevron down left, centered Title/Artist, ⋮ menu right)
   const header = document.createElement('div');
   header.className =
-    'px-4 sm:px-8 py-4 border-b border-white/10 flex items-center justify-between gap-3 shrink-0';
-
-  const trackMeta = document.createElement('div');
-  trackMeta.className = 'flex items-center gap-3 min-w-0 flex-1';
-  const thumbEl = document.createElement('img');
-  thumbEl.src = track.thumbnail;
-  thumbEl.alt = track.title;
-  thumbEl.referrerPolicy = 'no-referrer';
-  thumbEl.className = 'w-11 h-11 rounded-xl object-cover shrink-0 bg-black/30';
-  const titleWrap = document.createElement('div');
-  titleWrap.className = 'min-w-0';
-  const titleEl = document.createElement('p');
-  titleEl.className = 'text-sm sm:text-base font-extrabold truncate';
-  titleEl.textContent = track.title;
-  const artistEl = document.createElement('p');
-  artistEl.className = 'text-xs font-medium text-white/70 truncate';
-  artistEl.textContent = track.authorName;
-  titleWrap.append(titleEl, artistEl);
-  trackMeta.append(thumbEl, titleWrap);
-
-  const headerCtrls = document.createElement('div');
-  headerCtrls.className = 'flex items-center gap-1.5 sm:gap-2 shrink-0';
-
-  const sizeBtn = document.createElement('button');
-  sizeBtn.type = 'button';
-  sizeBtn.className =
-    'px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-extrabold cursor-pointer transition';
-  sizeBtn.textContent = 'Aa';
-  sizeBtn.title = 'Ubah ukuran huruf lirik';
-  sizeBtn.addEventListener('click', () => {
-    const order = ['sm', 'md', 'lg'];
-    const curr = getYtSettings().lyricsFontSize || 'md';
-    const next = order[(order.indexOf(curr) + 1) % order.length];
-    updateYtSettings({ lyricsFontSize: next });
-    renderLyricsBody();
-    syncLyricsActiveLine();
-  });
-
-  const autoScrollBtn = document.createElement('button');
-  autoScrollBtn.type = 'button';
-  autoScrollBtn.addEventListener('click', () => {
-    const curr = getYtSettings().lyricsAutoScroll;
-    updateYtSettings({ lyricsAutoScroll: !curr });
-    lyricsSessionState.userScrolling = false;
-    renderLyricsBody();
-    syncLyricsActiveLine();
-  });
+    'max-w-2xl w-full mx-auto px-4 sm:px-6 pt-4 pb-2 flex items-center justify-between gap-2 shrink-0';
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className =
-    'w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 inline-flex items-center justify-center cursor-pointer transition';
+    'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer transition shrink-0';
   closeBtn.setAttribute('aria-label', 'Tutup tampilan lirik');
-  closeBtn.appendChild(createIcon('x', 19));
+  closeBtn.appendChild(createIcon('chevronDown', 22));
   closeBtn.addEventListener('click', () => {
     document.removeEventListener('keydown', onKey);
     closeLyricsView();
   });
 
-  headerCtrls.append(sizeBtn, autoScrollBtn, closeBtn);
-  header.append(trackMeta, headerCtrls);
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'min-w-0 flex-1 text-center px-2';
+  const titleEl = document.createElement('p');
+  titleEl.className = 'text-sm sm:text-[15px] font-extrabold truncate text-white';
+  titleEl.textContent = track.title;
+  const artistEl = document.createElement('p');
+  artistEl.className = 'text-xs font-medium text-white/75 truncate';
+  artistEl.textContent = track.authorName;
+  titleWrap.append(titleEl, artistEl);
 
-  // Scrollable Lyrics Area
+  // More options menu (Aa font size, Auto-scroll, Reload lyrics)
+  const moreWrap = document.createElement('div');
+  moreWrap.className = 'relative shrink-0';
+  const moreBtn = document.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.className =
+    'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer transition';
+  moreBtn.setAttribute('aria-label', 'Opsi tampilan lirik');
+  moreBtn.appendChild(createIcon('moreVertical', 20));
+
+  const moreMenu = document.createElement('div');
+  moreMenu.className =
+    'hidden absolute right-0 top-full mt-1.5 z-[95] w-52 rounded-2xl bg-[#181818]/95 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 text-white';
+
+  const sizeOpt = document.createElement('button');
+  sizeOpt.type = 'button';
+  sizeOpt.className =
+    'w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-white/10 flex items-center justify-between cursor-pointer';
+  const sizeLabel = document.createElement('span');
+  sizeLabel.textContent = 'Ukuran Teks Lirik';
+  const sizeBadge = document.createElement('span');
+  sizeBadge.className = 'text-[11px] font-extrabold text-white/65 uppercase';
+  sizeBadge.textContent = getYtSettings().lyricsFontSize || 'md';
+  sizeOpt.append(sizeLabel, sizeBadge);
+  sizeOpt.addEventListener('click', () => {
+    const order = ['sm', 'md', 'lg'];
+    const curr = getYtSettings().lyricsFontSize || 'md';
+    const next = order[(order.indexOf(curr) + 1) % order.length];
+    updateYtSettings({ lyricsFontSize: next });
+    sizeBadge.textContent = next;
+    renderLyricsBody();
+    syncLyricsActiveLine();
+  });
+
+  const autoOpt = document.createElement('button');
+  autoOpt.type = 'button';
+  autoOpt.className =
+    'w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-white/10 flex items-center justify-between cursor-pointer';
+  const autoScrollMenuLabel = document.createElement('span');
+  autoScrollMenuLabel.textContent = getYtSettings().lyricsAutoScroll
+    ? 'Auto-scroll: Aktif'
+    : 'Auto-scroll: Mati';
+  autoOpt.appendChild(autoScrollMenuLabel);
+  autoOpt.addEventListener('click', () => {
+    const curr = getYtSettings().lyricsAutoScroll;
+    updateYtSettings({ lyricsAutoScroll: !curr });
+    lyricsSessionState.userScrolling = false;
+    renderLyricsBody();
+    syncLyricsActiveLine();
+    moreMenu.classList.add('hidden');
+  });
+
+  const reloadOpt = document.createElement('button');
+  reloadOpt.type = 'button';
+  reloadOpt.className =
+    'w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-white/10 flex items-center justify-between cursor-pointer';
+  reloadOpt.textContent = 'Muat Ulang Lirik';
+  reloadOpt.addEventListener('click', () => {
+    moreMenu.classList.add('hidden');
+    loadLyricsForCurrentTrack(true);
+  });
+
+  moreMenu.append(sizeOpt, autoOpt, reloadOpt);
+
+  let outsideMore = null;
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const hidden = moreMenu.classList.contains('hidden');
+    if (!hidden) {
+      moreMenu.classList.add('hidden');
+      if (outsideMore) document.removeEventListener('pointerdown', outsideMore);
+      return;
+    }
+    moreMenu.classList.remove('hidden');
+    outsideMore = (ev) => {
+      if (!moreWrap.contains(ev.target)) {
+        moreMenu.classList.add('hidden');
+        document.removeEventListener('pointerdown', outsideMore);
+        outsideMore = null;
+      }
+    };
+    setTimeout(() => document.addEventListener('pointerdown', outsideMore), 0);
+  });
+
+  moreWrap.append(moreBtn, moreMenu);
+  header.append(closeBtn, titleWrap, moreWrap);
+
+  // Segmented Mode Switch: Lirik | Makna Lagu
+  const modeBar = document.createElement('div');
+  modeBar.className = 'px-4 pb-2 flex items-center justify-center shrink-0';
+  const segWrap = document.createElement('div');
+  segWrap.className =
+    'inline-flex items-center p-1 rounded-full bg-black/25 border border-white/10';
+
+  const tabLyricsBtn = document.createElement('button');
+  tabLyricsBtn.type = 'button';
+  tabLyricsBtn.textContent = 'Lirik';
+  tabLyricsBtn.addEventListener('click', () => {
+    if (lyricsSessionState.viewTab === 'lyrics') return;
+    lyricsSessionState.viewTab = 'lyrics';
+    renderLyricsBody();
+    syncLyricsActiveLine();
+  });
+
+  const tabMeaningBtn = document.createElement('button');
+  tabMeaningBtn.type = 'button';
+  tabMeaningBtn.appendChild(createIcon('bookOpen', 13));
+  const mSpan = document.createElement('span');
+  mSpan.textContent = 'Makna Lagu';
+  tabMeaningBtn.appendChild(mSpan);
+  tabMeaningBtn.addEventListener('click', () => {
+    if (lyricsSessionState.viewTab === 'meaning') return;
+    lyricsSessionState.viewTab = 'meaning';
+    renderLyricsBody();
+    ensureYtSongMeaning(false);
+  });
+
+  segWrap.append(tabLyricsBtn, tabMeaningBtn);
+  modeBar.appendChild(segWrap);
+
+  // Scrollable Lyrics / Meaning Area
   const scrollWrap = document.createElement('div');
-  scrollWrap.className = 'flex-1 overflow-y-auto px-5 sm:px-10 py-6 relative';
+  scrollWrap.className = 'flex-1 overflow-y-auto px-5 sm:px-8 py-4 relative';
 
   const bodyEl = document.createElement('div');
-  bodyEl.className = 'max-w-2xl mx-auto flex flex-col gap-1.5 pb-16';
+  bodyEl.className = 'max-w-2xl mx-auto flex flex-col gap-2 pb-16';
   scrollWrap.appendChild(bodyEl);
 
   const followBtn = document.createElement('button');
   followBtn.type = 'button';
   followBtn.className =
-    'hidden fixed bottom-24 left-1/2 -translate-x-1/2 z-[90] px-4 py-2 rounded-full bg-white text-[#120b08] text-xs font-extrabold shadow-xl cursor-pointer transition';
+    'hidden fixed bottom-44 left-1/2 -translate-x-1/2 z-[90] px-4 py-2 rounded-full bg-white text-[#120b08] text-xs font-extrabold shadow-xl cursor-pointer transition';
   followBtn.textContent = 'Ikuti Lirik';
   followBtn.addEventListener('click', () => {
     lyricsSessionState.userScrolling = false;
@@ -1657,7 +2132,7 @@ export function openLyricsView() {
   });
 
   const pauseAutoForManualScroll = () => {
-    if (lyricsSessionState.status !== 'synced') return;
+    if (lyricsSessionState.status !== 'synced' || lyricsSessionState.viewTab !== 'lyrics') return;
     lyricsSessionState.userScrolling = true;
     followBtn.classList.remove('hidden');
     if (lyricsSessionState.userScrollTimer) clearTimeout(lyricsSessionState.userScrollTimer);
@@ -1669,48 +2144,110 @@ export function openLyricsView() {
   scrollWrap.addEventListener('wheel', pauseAutoForManualScroll, { passive: true });
   scrollWrap.addEventListener('touchmove', pauseAutoForManualScroll, { passive: true });
 
-  // Mini Transport Footer inside Lyrics
+  // Spotify-like Bottom Control Deck: Translation pill + Seek Bar + Circular Play/Pause + Share
   const footer = document.createElement('div');
   footer.className =
-    'px-4 sm:px-8 py-3 border-t border-white/10 bg-black/25 flex items-center justify-between gap-3 shrink-0';
+    'max-w-2xl w-full mx-auto px-5 sm:px-6 pt-2 pb-5 flex flex-col gap-3 shrink-0 bg-gradient-to-t from-black/45 via-black/20 to-transparent';
 
-  const providerEl = document.createElement('a');
-  providerEl.href = 'https://lrclib.net';
-  providerEl.target = '_blank';
-  providerEl.rel = 'noopener noreferrer';
-  providerEl.className = 'text-[11px] font-semibold text-white/60 hover:text-white truncate';
-  providerEl.textContent = 'Sumber lirik: LRCLIB (lrclib.net)';
+  const topActionRow = document.createElement('div');
+  topActionRow.className = 'flex items-center justify-between gap-3 min-h-[40px]';
+  const translateSlot = document.createElement('div');
+  translateSlot.className = 'flex items-center';
+  const providerEl = document.createElement('span');
+  providerEl.className = 'text-[11px] font-semibold text-white/50 truncate';
+  providerEl.textContent = 'Sumber lirik: LRCLIB';
+  topActionRow.append(translateSlot, providerEl);
 
-  const miniControls = document.createElement('div');
-  miniControls.className = 'flex items-center gap-2 shrink-0';
+  const seekWrap = document.createElement('div');
+  seekWrap.className = 'flex flex-col gap-1';
+  const seekInput = document.createElement('input');
+  seekInput.type = 'range';
+  seekInput.min = '0';
+  seekInput.max = String(Math.max(1, Math.floor(state.duration || 1)));
+  seekInput.value = String(Math.floor(state.currentTime || 0));
+  seekInput.className = 'ytplay-range w-full';
+  seekInput.setAttribute('aria-label', 'Posisi waktu lagu');
+
+  let isLyricsSeeking = false;
+  seekInput.addEventListener('pointerdown', () => {
+    isLyricsSeeking = true;
+    if (lyricsRefs) lyricsRefs.isSeeking = true;
+  });
+  seekInput.addEventListener('input', () => {
+    const val = Number(seekInput.value) || 0;
+    const pct = state.duration > 0 ? Math.min(100, (val / state.duration) * 100) : 0;
+    seekInput.style.background = `linear-gradient(to right, #ffffff ${pct}%, rgba(255,255,255,0.22) ${pct}%)`;
+    currTimeEl.textContent = formatLyricClock(val);
+  });
+  const commitSeek = () => {
+    if (!isLyricsSeeking) return;
+    isLyricsSeeking = false;
+    if (lyricsRefs) lyricsRefs.isSeeking = false;
+    seekTo(Number(seekInput.value) || 0);
+  };
+  seekInput.addEventListener('change', commitSeek);
+  seekInput.addEventListener('pointerup', commitSeek);
+
+  const timeRow = document.createElement('div');
+  timeRow.className = 'flex items-center justify-between text-[11px] font-bold text-white/70 tabular-nums';
+  const currTimeEl = document.createElement('span');
+  currTimeEl.textContent = formatLyricClock(state.currentTime);
+  const durTimeEl = document.createElement('span');
+  durTimeEl.textContent = formatLyricClock(state.duration);
+  timeRow.append(currTimeEl, durTimeEl);
+  seekWrap.append(seekInput, timeRow);
+
+  const transportRow = document.createElement('div');
+  transportRow.className = 'grid grid-cols-3 items-center pt-1';
+
+  const leftCtrls = document.createElement('div');
+  leftCtrls.className = 'flex items-center justify-start';
   const prevB = document.createElement('button');
   prevB.type = 'button';
   prevB.className =
-    'w-9 h-9 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer';
+    'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer text-white/85';
   prevB.setAttribute('aria-label', 'Lagu sebelumnya');
-  prevB.appendChild(createIcon('skipBack', 17));
+  prevB.appendChild(createIcon('skipBack', 20));
   prevB.addEventListener('click', playPrevious);
+  leftCtrls.appendChild(prevB);
 
+  const centerCtrls = document.createElement('div');
+  centerCtrls.className = 'flex items-center justify-center';
   const playB = document.createElement('button');
   playB.type = 'button';
   playB.className =
-    'w-10 h-10 rounded-full bg-white text-[#120b08] inline-flex items-center justify-center cursor-pointer';
+    'w-14 h-14 rounded-full bg-white text-[#120b08] inline-flex items-center justify-center shadow-xl cursor-pointer hover:scale-105 active:scale-95 transition-transform';
   playB.setAttribute('aria-label', 'Putar atau jeda');
-  playB.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 18));
+  playB.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 24));
   playB.addEventListener('click', togglePlayPause);
+  centerCtrls.appendChild(playB);
 
+  const rightCtrls = document.createElement('div');
+  rightCtrls.className = 'flex items-center justify-end gap-1';
   const nextB = document.createElement('button');
   nextB.type = 'button';
   nextB.className =
-    'w-9 h-9 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer';
+    'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer text-white/85';
   nextB.setAttribute('aria-label', 'Lagu berikutnya');
-  nextB.appendChild(createIcon('skipForward', 17));
+  nextB.appendChild(createIcon('skipForward', 20));
   nextB.addEventListener('click', playNext);
 
-  miniControls.append(prevB, playB, nextB);
-  footer.append(providerEl, miniControls);
+  const shareB = document.createElement('button');
+  shareB.type = 'button';
+  shareB.className =
+    'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer text-white/85';
+  shareB.setAttribute('aria-label', 'Bagikan lagu');
+  shareB.appendChild(createIcon('share', 19));
+  shareB.addEventListener('click', () => {
+    const active = state.queue[state.currentIndex];
+    if (active) shareTrack(active);
+  });
+  rightCtrls.append(nextB, shareB);
 
-  overlay.append(header, scrollWrap, followBtn, footer);
+  transportRow.append(leftCtrls, centerCtrls, rightCtrls);
+  footer.append(topActionRow, seekWrap, transportRow);
+
+  overlay.append(header, modeBar, scrollWrap, followBtn, footer);
   document.body.appendChild(overlay);
 
   const unsubLyricsPlay = subscribeYtPlayer((ps) => {
@@ -1719,24 +2256,36 @@ export function openLyricsView() {
       return;
     }
     playB.innerHTML = '';
-    playB.appendChild(createIcon(ps.isPlaying ? 'pause' : 'play', 18));
+    playB.appendChild(createIcon(ps.isPlaying ? 'pause' : 'play', 24));
   });
 
   lyricsRefs = {
     overlay,
     bodyEl,
-    thumbEl,
     titleEl,
     artistEl,
     followBtn,
-    autoScrollBtn,
+    autoScrollMenuLabel,
     providerEl,
+    translateSlot,
+    tabLyricsBtn,
+    tabMeaningBtn,
+    seekInput,
+    currTimeEl,
+    durTimeEl,
+    isSeeking: false,
     lineButtons: [],
+    plainRows: [],
   };
+
+  syncProgressBarsOnly();
 
   if (lyricsSessionState.trackVideoId === track.videoId && lyricsSessionState.status !== 'idle') {
     renderLyricsBody();
     syncLyricsActiveLine();
+    if (lyricsSessionState.translationEnabled && getYtActiveRawLines().length > 0) {
+      ensureYtLyricsTranslation();
+    }
   } else {
     loadLyricsForCurrentTrack(false);
   }
@@ -1745,6 +2294,8 @@ export function openLyricsView() {
 export function closeLyricsView() {
   state.lyricsOpen = false;
   if (lyricsAbortController) lyricsAbortController.abort();
+  if (translateAbortController) translateAbortController.abort();
+  if (meaningAbortController) meaningAbortController.abort();
   if (lyricsSessionState.userScrollTimer) clearTimeout(lyricsSessionState.userScrollTimer);
   lyricsRefs = null;
   const el = document.getElementById('ytplay-lyrics-overlay');
@@ -1889,6 +2440,16 @@ function syncProgressBarsOnly() {
     }
     expandedRefs.currTimeEl.textContent = formatTimeSeconds(state.currentTime);
     expandedRefs.durTimeEl.textContent = formatTimeSeconds(state.duration);
+  }
+
+  if (lyricsRefs && state.lyricsOpen) {
+    lyricsRefs.seekInput.max = String(Math.max(1, Math.floor(state.duration || 1)));
+    if (!lyricsRefs.isSeeking) {
+      lyricsRefs.seekInput.value = String(Math.floor(state.currentTime || 0));
+      lyricsRefs.seekInput.style.background = `linear-gradient(to right, #ffffff ${pct}%, rgba(255,255,255,0.22) ${pct}%)`;
+      lyricsRefs.currTimeEl.textContent = formatLyricClock(state.currentTime);
+    }
+    lyricsRefs.durTimeEl.textContent = formatLyricClock(state.duration);
   }
 }
 

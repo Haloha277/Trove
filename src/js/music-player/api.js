@@ -67,17 +67,33 @@ export function buildDownloadFilename(title, artist) {
 }
 
 /**
+ * Upgrade JioSaavn / CDN thumbnail URLs (e.g. 50x50, 150x150) to 500x500 HD when available.
+ * @param {string} url
+ * @returns {string}
+ */
+export function upgradeThumbnailUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  if (/saavncdn\.com/i.test(raw)) {
+    return raw.replace(/-(?:50x50|150x150)\.(jpg|jpeg|webp|png)(\?.*)?$/i, '-500x500.$1$2');
+  }
+  return raw;
+}
+
+/**
  * Normalize raw JioSaavn song payload.
  * @param {any} item
  */
 function normalizeSong(item) {
+  const rawThumb = String(item?.thumbnail || '');
   return {
     id: String(item?.id || ''),
     title: String(item?.title || 'Tanpa Judul'),
     artist: String(item?.artist || 'Artis Tidak Diketahui'),
     album: String(item?.album || ''),
     duration: Number(item?.duration || 0),
-    thumbnail: String(item?.thumbnail || ''),
+    thumbnail: upgradeThumbnailUrl(rawThumb),
+    rawThumbnail: rawThumb,
     download_url: item?.download_url ? String(item.download_url) : null,
     language: item?.language ? String(item.language) : '',
     year: item?.year ? String(item.year) : '',

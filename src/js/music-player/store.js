@@ -5,6 +5,18 @@
 
 const STORAGE_KEY = 'trove_music_player_library_v1';
 
+const DEFAULT_PREFS = {
+  coverMode: 'hd', // 'hd' | 'vinyl'
+  eqEnabled: true,
+  eqPreset: 'flat', // 'flat' | 'bass' | 'pop' | 'vocal' | 'rock' | 'custom'
+  eqBands: [0, 0, 0, 0, 0],
+  desktopPanelOpen: true,
+  desktopPanelTab: 'now', // 'now' | 'lyrics' | 'queue' | 'eq'
+  lyricAnimStyle: 'word', // 'word' | 'line'
+  kineticLyrics: true,
+  weyvMode: false,
+};
+
 const DEFAULT_DATA = {
   likedSongs: [],
   playlists: [],
@@ -14,7 +26,31 @@ const DEFAULT_DATA = {
     totalPlays: 0,
     lastPlayedAt: 0,
   },
+  preferences: { ...DEFAULT_PREFS },
 };
+
+function normalizePreferences(raw) {
+  const bands =
+    Array.isArray(raw?.eqBands) && raw.eqBands.length === 5
+      ? raw.eqBands.map((v) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.max(-12, Math.min(12, n)) : 0;
+        })
+      : [...DEFAULT_PREFS.eqBands];
+  const validPresets = new Set(['flat', 'bass', 'pop', 'vocal', 'rock', 'custom']);
+  const validTabs = new Set(['now', 'lyrics', 'queue', 'eq']);
+  return {
+    coverMode: raw?.coverMode === 'vinyl' ? 'vinyl' : 'hd',
+    eqEnabled: typeof raw?.eqEnabled === 'boolean' ? raw.eqEnabled : true,
+    eqPreset: validPresets.has(raw?.eqPreset) ? raw.eqPreset : 'flat',
+    eqBands: bands,
+    desktopPanelOpen: typeof raw?.desktopPanelOpen === 'boolean' ? raw.desktopPanelOpen : true,
+    desktopPanelTab: validTabs.has(raw?.desktopPanelTab) ? raw.desktopPanelTab : 'now',
+    lyricAnimStyle: raw?.lyricAnimStyle === 'line' ? 'line' : 'word',
+    kineticLyrics: typeof raw?.kineticLyrics === 'boolean' ? raw.kineticLyrics : true,
+    weyvMode: typeof raw?.weyvMode === 'boolean' ? raw.weyvMode : false,
+  };
+}
 
 function readStore() {
   try {
@@ -30,6 +66,7 @@ function readStore() {
         totalPlays: Number(parsed?.stats?.totalPlays || 0),
         lastPlayedAt: Number(parsed?.stats?.lastPlayedAt || 0),
       },
+      preferences: normalizePreferences(parsed?.preferences),
     };
   } catch {
     return structuredClone(DEFAULT_DATA);
@@ -42,6 +79,20 @@ function writeStore(data) {
   } catch {
     // ignore quota errors
   }
+}
+
+export function getPlayerPreferences() {
+  return readStore().preferences;
+}
+
+export function updatePlayerPreferences(patch) {
+  const store = readStore();
+  store.preferences = normalizePreferences({
+    ...store.preferences,
+    ...(patch || {}),
+  });
+  writeStore(store);
+  return store.preferences;
 }
 
 export function getLibrarySnapshot() {

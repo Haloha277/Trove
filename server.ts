@@ -30,6 +30,18 @@ import {
   startMlbbCoachBackgroundSync,
 } from './server/mlbb-coach.ts';
 import { analyzeItemCounter } from './server/item-counter.ts';
+import { generateSongMeaning, translateLyricLines } from './server/lyrics-ai.ts';
+import {
+  createStreamProxyHandler,
+  decodeProxyHeaders,
+  encodeProxyHeaders,
+} from 'aetherly-stream-proxy';
+import { Registry as AnimeV2Registry } from './server/providers/registry.ts';
+import {
+  getAnimeV2Detail,
+  getAnimeV2Home,
+  searchAnimeV2,
+} from './server/anime-v2-catalog.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3537,6 +3549,447 @@ app.post('/api/mlbb-coach/item-counter', express.json({ limit: '64kb' }), async 
       success: false,
       errorCode: 'MLBB_ITEM_COUNTER_ERROR',
       error: msg,
+    });
+  }
+});
+
+app.options('/api/lyrics/translate', (_req: Request, res: Response) => {
+  setYtPlayCorsHeaders(res);
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.status(204).end();
+});
+
+app.post('/api/lyrics/translate', express.json({ limit: '128kb' }), async (req: Request, res: Response) => {
+  setYtPlayCorsHeaders(res);
+  try {
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : null;
+
+    if (!body || !Array.isArray(body.lines) || body.lines.length === 0) {
+      res.status(400).json({
+        success: false,
+        errorCode: 'INVALID_LYRICS_LINES',
+        error: 'Daftar baris lirik wajib diisi untuk diterjemahkan.',
+      });
+      return;
+    }
+
+    const lines = body.lines.filter((x): x is string => typeof x === 'string').slice(0, 260);
+    if (lines.length === 0) {
+      res.status(400).json({
+        success: false,
+        errorCode: 'EMPTY_LYRICS_LINES',
+        error: 'Tidak ada baris lirik valid untuk diterjemahkan.',
+      });
+      return;
+    }
+
+    const result = await translateLyricLines({
+      title: typeof body.title === 'string' ? body.title : '',
+      artist: typeof body.artist === 'string' ? body.artist : '',
+      lines,
+      targetLang: typeof body.targetLang === 'string' ? body.targetLang : 'id',
+    });
+
+    res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (err: unknown) {
+    res.status(502).json({
+      success: false,
+      errorCode: 'LYRICS_TRANSLATE_ERROR',
+      error: err instanceof Error ? err.message : 'Gagal menerjemahkan lirik lagu.',
+    });
+  }
+});
+
+app.options('/api/lyrics/meaning', (_req: Request, res: Response) => {
+  setYtPlayCorsHeaders(res);
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.status(204).end();
+});
+
+app.post('/api/lyrics/meaning', express.json({ limit: '128kb' }), async (req: Request, res: Response) => {
+  setYtPlayCorsHeaders(res);
+  try {
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : null;
+
+    const title = body && typeof body.title === 'string' ? body.title.trim() : '';
+    const artist = body && typeof body.artist === 'string' ? body.artist.trim() : '';
+    if (!title) {
+      res.status(400).json({
+        success: false,
+        errorCode: 'INVALID_SONG_TITLE',
+        error: 'Judul lagu wajib diisi untuk menganalisis makna lagu.',
+      });
+      return;
+    }
+
+    const meaning = await generateSongMeaning({
+      title,
+      artist,
+      album: body && typeof body.album === 'string' ? body.album : '',
+      lyricsText: body && typeof body.lyricsText === 'string' ? body.lyricsText : '',
+      targetLang: body && typeof body.targetLang === 'string' ? body.targetLang : 'id',
+    });
+
+    res.status(200).json({
+      success: true,
+      meaning,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Analisis makna lagu belum tersedia.';
+    res.status(503).json({
+      success: false,
+      errorCode: 'SONG_MEANING_UNAVAILABLE',
+      error: msg,
+    });
+  }
+});
+
+const MEDIA_PROXY_TIMEOUT_MS = 15_000;
+const MEDIA_PROXY_MAX_REDIRECTS = 5;
+
+function extractHeaderNames(headersInit: RequestInit['headers']): string[] {
+  if (!headersInit) return [];
+  if (headersInit instanceof Headers) {
+    return Array.from(headersInit.keys());
+  }
+  if (Array.isArray(headersInit)) {
+    return headersInit.map(([k]) => k);
+  }
+  return Object.keys(headersInit);
+}
+
+async function ssrfSafeStreamFetch(
+  input: string | URL | globalThis.Request,
+  init?: RequestInit
+): Promise<globalThis.Response> {
+  let currentUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  const method = init?.method || 'GET';
+
+  for (let hop = 0; hop <= MEDIA_PROXY_MAX_REDIRECTS; hop++) {
+    const check = await validatePublicHttpUrl(currentUrl);
+    if (!check.ok) {
+      throw new Error(check.reason || 'Alamat URL tujuan diblokir oleh kebijakan keamanan.');
+    }
+
+    const safeLogTarget = `${check.url.origin}${check.url.pathname}`;
+    console.info(`[media-proxy] fetch ${method} ${safeLogTarget} (hop=${hop})`);
+
+    const res = await fetch(check.url.toString(), {
+      ...init,
+      method,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(MEDIA_PROXY_TIMEOUT_MS),
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    console.info(
+      `[media-proxy] upstream status=${res.status} content-type="${contentType}" url=${safeLogTarget}`
+    );
+
+    if (res.status === 403) {
+      console.warn(
+        `[media-proxy] upstream 403 Forbidden for ${safeLogTarget}; sent header names:`,
+        extractHeaderNames(init?.headers)
+      );
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location) {
+        return res;
+      }
+      currentUrl = new URL(location, check.url).toString();
+      continue;
+    }
+
+    const looksLikeManifest =
+      method === 'GET' &&
+      (check.url.pathname.toLowerCase().endsWith('.m3u8') ||
+        /mpegurl/i.test(contentType));
+    if (looksLikeManifest) {
+      try {
+        const manifestText = await res.clone().text();
+        console.info(
+          `[media-proxy] manifest check url=${safeLogTarget} hasExtM3u=${manifestText.includes('#EXTM3U')} bytes=${manifestText.length}`
+        );
+      } catch {
+        // ignore clone diagnostic read error
+      }
+    }
+
+    return res;
+  }
+
+  throw new Error('Terlalu banyak pengalihan (redirect) pada server stream.');
+}
+
+const mediaProxyHandler = createStreamProxyHandler({
+  pathPrefix: '/api/media-proxy',
+  allowedHeaderPrefixes: ['referer', 'origin', 'user-agent', 'cookie', 'x-'],
+  fetchImpl: ssrfSafeStreamFetch,
+});
+
+function buildWebHeadersFromExpress(req: Request): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (typeof value === 'string') {
+      headers.set(key, value);
+    } else if (Array.isArray(value) && value.length > 0) {
+      headers.set(key, value.join(', '));
+    }
+  }
+  return headers;
+}
+
+const STRIPPED_PROXY_RESPONSE_HEADERS = new Set([
+  'content-encoding',
+  'content-length',
+  'x-frame-options',
+  'content-security-policy',
+  'transfer-encoding',
+  'connection',
+]);
+
+async function sendWebResponseToExpress(
+  webRes: globalThis.Response,
+  res: Response,
+  isHead: boolean
+): Promise<void> {
+  webRes.headers.forEach((value, key) => {
+    if (STRIPPED_PROXY_RESPONSE_HEADERS.has(key.toLowerCase())) return;
+    res.setHeader(key, value);
+  });
+  res.status(webRes.status);
+
+  if (isHead || !webRes.body) {
+    res.end();
+    return;
+  }
+
+  try {
+    const nodeStream = Readable.fromWeb(webRes.body as unknown as NodeReadableStream);
+    nodeStream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(502).end();
+      } else {
+        res.end();
+      }
+    });
+    nodeStream.pipe(res);
+  } catch {
+    const buf = Buffer.from(await webRes.arrayBuffer());
+    res.send(buf);
+  }
+}
+
+function normalizeMediaProxyRequestUrl(req: Request): string {
+  const urlObj = new URL(`http://localhost${req.originalUrl}`);
+  const referer = typeof req.query.referer === 'string' ? req.query.referer.trim() : '';
+  const cookie = typeof req.query.cookie === 'string' ? req.query.cookie.trim() : '';
+  const userAgent = typeof req.query.ua === 'string' ? req.query.ua.trim() : '';
+  if (referer || cookie || userAgent) {
+    const existing = decodeProxyHeaders(urlObj.searchParams.get('h'), [
+      'referer',
+      'origin',
+      'user-agent',
+      'cookie',
+      'x-',
+    ]);
+    if (referer && !existing.Referer && !existing.referer) existing.Referer = referer;
+    if (cookie && !existing.Cookie && !existing.cookie) existing.Cookie = cookie;
+    if (userAgent && !existing['User-Agent'] && !existing['user-agent']) {
+      existing['User-Agent'] = userAgent;
+    }
+    urlObj.searchParams.set('h', encodeProxyHeaders(existing));
+  }
+  return urlObj.toString();
+}
+
+app.options('/api/media-proxy', async (_req: Request, res: Response) => {
+  const webRes = mediaProxyHandler.OPTIONS();
+  await sendWebResponseToExpress(webRes, res, true);
+});
+
+app.head('/api/media-proxy', async (req: Request, res: Response) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  if (!rawUrl || rawUrl.length > 4096) {
+    res.status(400).end();
+    return;
+  }
+  const check = await validatePublicHttpUrl(rawUrl);
+  if (!check.ok) {
+    res.status(check.privateNetwork ? 403 : 400).end();
+    return;
+  }
+  const webReq = new globalThis.Request(normalizeMediaProxyRequestUrl(req), {
+    method: 'HEAD',
+    headers: buildWebHeadersFromExpress(req),
+  });
+  const webRes = await mediaProxyHandler.HEAD(webReq);
+  await sendWebResponseToExpress(webRes, res, true);
+});
+
+app.get('/api/media-proxy', async (req: Request, res: Response) => {
+  const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  if (!rawUrl || rawUrl.length > 4096) {
+    res.status(400).json({
+      success: false,
+      errorCode: 'INVALID_STREAM_URL',
+      error: 'Parameter "url" stream wajib diisi.',
+    });
+    return;
+  }
+  const check = await validatePublicHttpUrl(rawUrl);
+  if (!check.ok) {
+    res.status(check.privateNetwork ? 403 : 400).json({
+      success: false,
+      errorCode: check.privateNetwork ? 'BLOCKED_PRIVATE_NETWORK' : 'INVALID_STREAM_URL',
+      error: check.reason,
+    });
+    return;
+  }
+
+  const webReq = new globalThis.Request(normalizeMediaProxyRequestUrl(req), {
+    method: 'GET',
+    headers: buildWebHeadersFromExpress(req),
+  });
+  const webRes = await mediaProxyHandler.GET(webReq);
+  await sendWebResponseToExpress(webRes, res, false);
+});
+
+app.get('/api/anime-v2/home', async (_req: Request, res: Response) => {
+  try {
+    const data = await getAnimeV2Home();
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    res.status(200).json({ success: true, ...data });
+  } catch (err: unknown) {
+    res.status(502).json({
+      success: false,
+      errorCode: 'ANIME_V2_HOME_ERROR',
+      error: err instanceof Error ? err.message : 'Gagal memuat katalog anime dari AniList.',
+    });
+  }
+});
+
+app.get('/api/anime-v2/search', async (req: Request, res: Response) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+  const pageRaw = Number(req.query.page);
+  const page = Number.isInteger(pageRaw) && pageRaw >= 1 ? Math.min(pageRaw, 50) : 1;
+
+  if (!q) {
+    res.status(400).json({
+      success: false,
+      errorCode: 'INVALID_QUERY',
+      error: 'Kata kunci pencarian "q" wajib diisi.',
+    });
+    return;
+  }
+
+  try {
+    const data = await searchAnimeV2(q, page);
+    res.setHeader('Cache-Control', 'public, max-age=120');
+    res.status(200).json({ success: true, query: q, page, ...data });
+  } catch (err: unknown) {
+    res.status(502).json({
+      success: false,
+      errorCode: 'ANIME_V2_SEARCH_ERROR',
+      error: err instanceof Error ? err.message : 'Gagal mencari anime dari AniList.',
+    });
+  }
+});
+
+app.get('/api/anime-v2/detail/:id', async (req: Request, res: Response) => {
+  const anilistId = Number(req.params.id);
+  if (!Number.isInteger(anilistId) || anilistId <= 0) {
+    res.status(400).json({
+      success: false,
+      errorCode: 'INVALID_ANILIST_ID',
+      error: 'ID AniList anime tidak valid.',
+    });
+    return;
+  }
+
+  try {
+    const detail = await getAnimeV2Detail(anilistId);
+    if (!detail) {
+      res.status(404).json({
+        success: false,
+        errorCode: 'ANIME_NOT_FOUND',
+        error: 'Detail anime tidak ditemukan di AniList.',
+      });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.status(200).json({ success: true, detail });
+  } catch (err: unknown) {
+    res.status(502).json({
+      success: false,
+      errorCode: 'ANIME_V2_DETAIL_ERROR',
+      error: err instanceof Error ? err.message : 'Gagal memuat detail anime.',
+    });
+  }
+});
+
+app.get('/api/anime-v2/extract', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+
+  const anilistId = Number(req.query.anilistId);
+  const episode = Number(req.query.episode);
+  const audioType = req.query.type === 'dub' ? 'dub' : 'sub';
+
+  if (!Number.isInteger(anilistId) || anilistId <= 0) {
+    res.status(400).json({
+      success: false,
+      errorCode: 'INVALID_ANILIST_ID',
+      error: 'Parameter "anilistId" harus berupa angka positif.',
+    });
+    return;
+  }
+
+  if (!Number.isInteger(episode) || episode <= 0 || episode > 5000) {
+    res.status(400).json({
+      success: false,
+      errorCode: 'INVALID_EPISODE',
+      error: 'Parameter "episode" harus berupa angka episode yang valid.',
+    });
+    return;
+  }
+
+  try {
+    const streams = await AnimeV2Registry.getStreams(anilistId, episode, audioType);
+    const primary = streams[0] ?? null;
+    res.status(200).json({
+      success: true,
+      anilistId,
+      episode,
+      type: audioType,
+      providers: AnimeV2Registry.getProviders().map((p) => ({
+        id: p.id,
+        name: p.name,
+        enabled: p.enabled,
+      })),
+      stream: primary,
+      alternatives: streams,
+      message: primary ? undefined : 'Sumber stream tidak tersedia untuk episode ini.',
+    });
+  } catch {
+    res.status(200).json({
+      success: true,
+      anilistId,
+      episode,
+      type: audioType,
+      stream: null,
+      alternatives: [],
+      message: 'Sumber stream tidak tersedia saat ini.',
     });
   }
 });

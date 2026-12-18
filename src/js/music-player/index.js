@@ -9,14 +9,27 @@ import {
   getPrimaryArtistName,
   searchSongsApi,
   splitArtistNames,
+  upgradeThumbnailUrl,
 } from './api.js';
+import { EQ_BANDS, EQ_PRESETS, createAudioEqualizer } from './audio-eq.js';
 import { extractSpotifyPalette } from './color.js';
+import {
+  createTranslationPillControl,
+  fetchSongMeaning,
+  formatLyricClock,
+  getCachedLyricsTranslation,
+  loadLyricsPrefs,
+  renderSongMeaningView,
+  saveLyricsPrefs,
+  translateLyricsLines,
+} from '../shared/lyrics-ai.js';
 import {
   addSongToPlaylist,
   clearRecentPlays,
   createUserPlaylist,
   deleteUserPlaylist,
   getLibrarySnapshot,
+  getPlayerPreferences,
   isArtistFollowed,
   isSongLiked,
   recordRecentPlay,
@@ -24,6 +37,7 @@ import {
   removeSongFromPlaylist,
   toggleFollowArtist,
   toggleLikeSong,
+  updatePlayerPreferences,
 } from './store.js';
 
 const DEFAULT_LIMIT = 10;
@@ -46,21 +60,217 @@ const HOME_MIX_QUERIES = [
   { id: 'mix-hindi', title: 'Bollywood Terpopuler', subtitle: 'Arijit Singh, Pritam & lainnya', query: 'Kesariya' },
 ];
 
-function createSpThumb(src, alt, sizeClass = 'w-12 h-12', roundedClass = 'rounded-md') {
+function createSpThumb(
+  src,
+  alt,
+  sizeClass = 'w-12 h-12',
+  roundedClass = 'rounded-md',
+  rawFallbackSrc = ''
+) {
   const wrap = document.createElement('div');
   wrap.className = `relative overflow-hidden bg-[#282828] flex items-center justify-center shrink-0 ${sizeClass} ${roundedClass}`;
   wrap.appendChild(createIcon('music', 18, 'text-[#727272]'));
-  if (src) {
+  const hdSrc = upgradeThumbnailUrl(src);
+  if (hdSrc) {
     const img = document.createElement('img');
-    img.src = src;
+    img.src = hdSrc;
     img.alt = alt || 'Cover';
     img.loading = 'lazy';
     img.referrerPolicy = 'no-referrer';
     img.className = 'absolute inset-0 w-full h-full object-cover';
-    img.addEventListener('error', () => img.remove());
+    let triedFallback = false;
+    img.addEventListener('error', () => {
+      if (!triedFallback && rawFallbackSrc && rawFallbackSrc !== hdSrc) {
+        triedFallback = true;
+        img.src = rawFallbackSrc;
+        return;
+      }
+      img.remove();
+    });
     wrap.appendChild(img);
   }
   return wrap;
+}
+
+/**
+ * Build a Spotify-grade 2x2 mosaic collage cover from up to 4 unique track covers.
+ */
+function createPlaylistMosaicCover(
+  songs,
+  altTitle = 'Playlist',
+  sizeClass = 'w-12 h-12',
+  roundedClass = 'rounded-md'
+) {
+  const covers = [];
+  const seen = new Set();
+  (Array.isArray(songs) ? songs : []).forEach((s) => {
+    const hd = upgradeThumbnailUrl(s?.thumbnail || '');
+    if (hd && !seen.has(hd)) {
+      seen.add(hd);
+      covers.push({ hd, raw: s?.rawThumbnail || s?.thumbnail || '' });
+    }
+  });
+
+  if (covers.length <= 1) {
+    return createSpThumb(
+      covers[0]?.hd || '',
+      altTitle,
+      sizeClass,
+      roundedClass,
+      covers[0]?.raw || ''
+    );
+  }
+
+  const box = document.createElement('div');
+  box.className = `relative overflow-hidden bg-[#242424] grid grid-cols-2 grid-rows-2 gap-[1.5px] shrink-0 ${sizeClass} ${roundedClass}`;
+
+  const renderTile = (item, idx, extraClass = '') => {
+    const cell = document.createElement('div');
+    cell.className = `relative overflow-hidden bg-[#2c2c2c] ${extraClass}`;
+    const img = document.createElement('img');
+    img.src = item.hd;
+    img.alt = `${altTitle} ${idx + 1}`;
+    img.loading = 'lazy';
+    img.referrerPolicy = 'no-referrer';
+    img.className = 'w-full h-full object-cover block';
+    let tried = false;
+    img.addEventListener('error', () => {
+      if (!tried && item.raw && item.raw !== item.hd) {
+        tried = true;
+        img.src = item.raw;
+        return;
+      }
+      img.remove();
+    });
+    cell.appendChild(img);
+    return cell;
+  };
+
+  if (covers.length === 2) {
+    box.appendChild(renderTile(covers[0], 0, 'row-span-2'));
+    box.appendChild(renderTile(covers[1], 1, 'row-span-2'));
+  } else if (covers.length === 3) {
+    box.appendChild(renderTile(covers[0], 0, 'row-span-2'));
+    box.appendChild(renderTile(covers[1], 1));
+    box.appendChild(renderTile(covers[2], 2));
+  } else {
+    covers.slice(0, 4).forEach((c, i) => box.appendChild(renderTile(c, i)));
+  }
+
+  return box;
+}
+
+/**
+ * Interactive HD Glow + Spinning Vinyl artwork stage shared between Mobile Now Playing & Desktop Side Panel.
+ */
+function createArtworkStage({
+  track,
+  coverMode = 'hd',
+  isPlaying = false,
+  maxWidthClass = 'max-w-[300px]',
+  onChangeMode,
+  compact = false,
+}) {
+  const wrap = document.createElement('div');
+  wrap.className = 'flex flex-col items-center gap-3 w-full';
+
+  const stage = document.createElement('div');
+  stage.className = `relative w-full ${maxWidthClass} aspect-square flex items-center justify-center`;
+
+  const glowEl = document.createElement('div');
+  glowEl.className = 'sp-ambient-glow';
+  stage.appendChild(glowEl);
+
+  // HD Square Cover
+  const hdArt = createSpThumb(
+    track?.thumbnail || '',
+    track?.title || 'Cover',
+    'w-full h-full relative z-[1] shadow-[0_22px_52px_rgba(0,0,0,0.62)] transition-transform duration-300 ' +
+      (isPlaying ? 'scale-100' : 'scale-[0.94] opacity-90'),
+    'rounded-xl',
+    track?.rawThumbnail || ''
+  );
+
+  // Spinning Vinyl Disc
+  const vinylDisc = document.createElement('div');
+  vinylDisc.className =
+    'sp-vinyl-disc w-[92%] h-[92%] flex items-center justify-center relative z-[1] ' +
+    (isPlaying ? 'is-spinning' : '');
+
+  const labelWrap = createSpThumb(
+    track?.thumbnail || '',
+    track?.title || 'Vinyl Label',
+    'w-[46%] h-[46%] shadow-lg ring-2 ring-white/15',
+    'rounded-full',
+    track?.rawThumbnail || ''
+  );
+  const spindle = document.createElement('span');
+  spindle.className = 'sp-vinyl-spindle';
+  vinylDisc.append(labelWrap, spindle);
+
+  if (coverMode === 'vinyl') {
+    hdArt.classList.add('hidden');
+  } else {
+    vinylDisc.classList.add('hidden');
+  }
+
+  stage.append(hdArt, vinylDisc);
+  wrap.appendChild(stage);
+
+  // Interactive Mode Switcher (Sampul HD | Vinyl)
+  const switcher = document.createElement('div');
+  switcher.className =
+    'inline-flex items-center p-0.5 rounded-full bg-black/35 border border-white/10 ' +
+    (compact ? 'text-[11px]' : 'text-xs');
+
+  const modes = [
+    { id: 'hd', label: 'Sampul HD' },
+    { id: 'vinyl', label: 'Vinyl' },
+  ];
+  const modeBtns = new Map();
+
+  const applyModeClasses = (activeMode) => {
+    modeBtns.forEach((btn, id) => {
+      const active = id === activeMode;
+      btn.className =
+        'px-3 py-1 rounded-full font-bold cursor-pointer transition-colors whitespace-nowrap ' +
+        (active ? 'bg-white text-[#121212]' : 'text-white/75 hover:text-white');
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    hdArt.classList.toggle('hidden', activeMode === 'vinyl');
+    vinylDisc.classList.toggle('hidden', activeMode !== 'vinyl');
+  };
+
+  modes.forEach((m) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = m.label;
+    btn.addEventListener('click', () => {
+      applyModeClasses(m.id);
+      if (onChangeMode) onChangeMode(m.id);
+    });
+    modeBtns.set(m.id, btn);
+    switcher.appendChild(btn);
+  });
+
+  applyModeClasses(coverMode);
+  wrap.appendChild(switcher);
+
+  return {
+    root: wrap,
+    glowEl,
+    hdArt,
+    vinylDisc,
+    setPlaying(playing) {
+      hdArt.classList.toggle('scale-100', playing);
+      hdArt.classList.toggle('scale-[0.94]', !playing);
+      hdArt.classList.toggle('opacity-90', !playing);
+      vinylDisc.classList.toggle('is-spinning', playing);
+    },
+    setMode(nextMode) {
+      applyModeClasses(nextMode);
+    },
+  };
 }
 
 function createLikedCover(sizeClass = 'w-12 h-12', roundedClass = 'rounded-md', iconSize = 20) {
@@ -159,6 +369,8 @@ function createSearchSkeletonRows(count = 7) {
  */
 export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   const initialQuery = (initialParams.q || initialParams.query || '').trim();
+  const savedPrefs = getPlayerPreferences();
+  const savedLyricPrefs = loadLyricsPrefs();
 
   const state = {
     activeTab: initialQuery ? 'search' : 'home', // 'home' | 'search' | 'library' | 'playlist'
@@ -193,6 +405,14 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     muted: false,
     isSeeking: false,
 
+    // Persisted Audio & Visual Preferences
+    coverMode: savedPrefs.coverMode, // 'hd' | 'vinyl'
+    eqEnabled: savedPrefs.eqEnabled,
+    eqPreset: savedPrefs.eqPreset,
+    eqBands: [...savedPrefs.eqBands],
+    desktopPanelOpen: savedPrefs.desktopPanelOpen,
+    desktopPanelTab: savedPrefs.desktopPanelTab, // 'now' | 'lyrics' | 'queue' | 'eq'
+
     palette: {
       top: '#1e3264',
       mid: '#162038',
@@ -206,6 +426,15 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     lyricsLoading: false,
     lyricsData: null, // { status, lines, plainLines, matchedTrack, matchedArtist }
     activeLyricIndex: -1,
+    lyricsViewTab: 'lyrics', // 'lyrics' | 'meaning'
+    lyricsTranslationEnabled: savedLyricPrefs.translationEnabled,
+    lyricsTranslationLang: savedLyricPrefs.translationLang,
+    lyricsTranslationLoading: false,
+    lyricsTranslationData: null, // { key, translations }
+    lyricsMeaningLoading: false,
+    lyricsMeaningError: '',
+    lyricsMeaningData: null, // { key, meaning }
+    fullLyricsUserScrolling: false,
 
     artistTrackKey: null,
     artistLoading: false,
@@ -215,7 +444,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     // Overlays
     nowPlayingOpen: false,
     fullLyricsOpen: false,
-    activeModal: null, // null | 'create-playlist' | 'profile' | 'queue'
+    activeModal: null, // null | 'create-playlist' | 'profile' | 'queue' | 'eq'
     artistModalProfile: null,
     artistModalLoading: false,
     trackMenuSong: null,
@@ -224,36 +453,63 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   let searchAbort = null;
   let detailAbort = null;
   let lyricsAbort = null;
+  let translateAbort = null;
+  let meaningAbort = null;
   let artistAbort = null;
   let modalArtistAbort = null;
+  let fullLyricsScrollTimer = null;
+  let glowRafId = null;
+  let lastGlowFrame = 0;
   let isDisposed = false;
 
   const audio = new Audio();
+  audio.crossOrigin = 'anonymous';
   audio.preload = 'metadata';
   audio.volume = state.volume;
 
+  const equalizer = createAudioEqualizer(audio, {
+    enabled: state.eqEnabled,
+    bands: state.eqBands,
+  });
+
   // Root container inside Trove's main page
   const rootWrap = document.createElement('div');
-  rootWrap.className = 'flex flex-col gap-4 transition-[padding] duration-200 pb-40 sm:pb-36';
+  rootWrap.className = 'flex flex-col gap-4 transition-[padding] duration-200 pb-36 lg:pb-6';
 
   const spShell = document.createElement('section');
   spShell.className =
-    'sp-shell sp-home-wash rounded-2xl overflow-hidden min-h-[540px] flex flex-col';
-  spShell.setAttribute('aria-label', 'Spotify-style Music Search & Player');
+    'sp-shell sp-home-wash rounded-2xl overflow-hidden min-h-[580px] flex flex-col';
+  spShell.setAttribute('aria-label', 'Music Search & Player');
+
+  // Desktop Top Workspace Header (hidden on mobile where bottom tab dock is used)
+  const desktopTopBar = document.createElement('header');
+  desktopTopBar.className =
+    'hidden lg:flex items-center justify-between gap-4 px-5 py-3 border-b border-white/10 bg-[#141414]/85 backdrop-blur-md';
+
+  // Responsive Body Grid (Left: Main Explorer, Right: Sticky Desktop Side Panel)
+  const shellBody = document.createElement('div');
+  shellBody.className = 'flex-1 grid grid-cols-1 min-h-0';
 
   const mainContent = document.createElement('div');
-  mainContent.className = 'flex-1 flex flex-col';
-  spShell.appendChild(mainContent);
+  mainContent.className = 'flex-1 flex flex-col min-w-0';
+
+  const desktopSidePanel = document.createElement('aside');
+  desktopSidePanel.className =
+    'hidden lg:flex flex-col border-l border-white/10 bg-[#151515]/90 min-w-0';
+  desktopSidePanel.setAttribute('aria-label', 'Panel Pemutar & Equalizer');
+
+  shellBody.append(mainContent, desktopSidePanel);
+  spShell.append(desktopTopBar, shellBody);
   rootWrap.appendChild(spShell);
 
-  // Fixed Bottom Dock (Spotify Mini-Player + Spotify Bottom Tab Nav)
+  // Fixed Bottom Dock (Mobile Spotify Mini-Player + Mobile Bottom Tab Nav; also shows mini-player on desktop if side panel collapsed)
   const bottomDock = document.createElement('div');
   bottomDock.id = 'trove-sp-bottom-dock';
   bottomDock.className =
     'fixed bottom-0 left-0 right-0 z-40 pointer-events-none px-2 sm:px-4 pb-2 sm:pb-3';
 
   const bottomDockInner = document.createElement('div');
-  bottomDockInner.className = 'max-w-5xl mx-auto flex flex-col gap-1.5 pointer-events-auto';
+  bottomDockInner.className = 'max-w-6xl mx-auto flex flex-col gap-1.5 pointer-events-auto';
 
   // Mini Player Bar
   const miniBar = document.createElement('div');
@@ -306,7 +562,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   miniBtns.append(miniLikeSlot, miniPlayBtn, miniNextBtn, miniCloseBtn);
   miniRow.append(miniCoverSlot, miniInfo, miniBtns);
 
-  // Thin progress bar along bottom edge of Mini Player (exact Spotify style!)
+  // Thin progress bar along bottom edge of Mini Player
   const miniProgressTrack = document.createElement('div');
   miniProgressTrack.className = 'h-[2.5px] w-full bg-white/15 overflow-hidden';
   const miniProgressFill = document.createElement('div');
@@ -316,10 +572,10 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
   miniBar.append(miniRow, miniProgressTrack);
 
-  // Spotify Bottom Navigation Bar (Home, Cari, Koleksi Kamu, Buat)
+  // Mobile Bottom Navigation Bar (Home, Cari, Koleksi Kamu, Buat)
   const navBar = document.createElement('nav');
   navBar.className =
-    'rounded-xl bg-[#121212]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.6)] grid grid-cols-4 py-1.5 px-2';
+    'lg:hidden rounded-xl bg-[#121212]/95 backdrop-blur-md border border-white/10 shadow-[0_12px_30px_rgba(0,0,0,0.6)] grid grid-cols-4 py-1.5 px-2';
   navBar.setAttribute('aria-label', 'Navigasi Music Player');
 
   bottomDockInner.append(miniBar, navBar);
@@ -334,10 +590,12 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   overlayHost.append(npHost, modalsHost);
   document.body.appendChild(overlayHost);
 
-  // Keep references to live elements in Now Playing sheet so timeupdate/play/pause don't re-render whole sheet
+  // Live element refs to avoid unnecessary full re-renders during playback ticks
   let npRefs = null;
   let npRenderedTrackId = null;
   let fullLyricsRefs = null;
+  let dpRefs = null;
+  let dpRenderedKey = null;
 
   function syncPaletteCssVars() {
     const p = state.palette;
@@ -354,19 +612,180 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   }
 
   function syncFooterAndToastSpacing() {
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024;
     const hasMini = Boolean(state.currentTrack);
-    const dockPadding = hasMini ? 156 : 84;
+    const showDesktopMini = isDesktop && hasMini && !state.desktopPanelOpen;
+    const dockPadding = isDesktop ? (showDesktopMini ? 92 : 24) : hasMini ? 156 : 84;
+
     const footerEl = document.querySelector('footer');
     if (footerEl) {
       footerEl.style.paddingBottom = `${dockPadding}px`;
     }
     const toastEl = document.getElementById('trove-toast');
     if (toastEl) {
-      toastEl.style.bottom = hasMini ? '152px' : '84px';
+      toastEl.style.bottom = isDesktop
+        ? showDesktopMini
+          ? '96px'
+          : '24px'
+        : hasMini
+          ? '152px'
+          : '84px';
     }
   }
 
+  function syncDesktopShellLayout() {
+    if (state.desktopPanelOpen) {
+      shellBody.className = 'flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_375px] xl:grid-cols-[minmax(0,1fr)_400px] min-h-0';
+      desktopSidePanel.classList.remove('lg:hidden');
+      desktopSidePanel.classList.add('lg:flex');
+      miniBar.classList.add('lg:hidden');
+    } else {
+      shellBody.className = 'flex-1 grid grid-cols-1 min-h-0';
+      desktopSidePanel.classList.add('lg:hidden');
+      desktopSidePanel.classList.remove('lg:flex');
+      miniBar.classList.remove('lg:hidden');
+    }
+    syncFooterAndToastSpacing();
+  }
+
+  function startOrStopGlowLoop() {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced || !state.isPlaying || isDisposed) {
+      if (glowRafId) {
+        cancelAnimationFrame(glowRafId);
+        glowRafId = null;
+      }
+      [npRefs?.artworkStage?.glowEl, dpRefs?.artworkStage?.glowEl].forEach((el) => {
+        if (el) {
+          el.style.setProperty('--sp-glow-scale', '1');
+          el.style.setProperty('--sp-glow-opacity', state.isPlaying ? '0.62' : '0.45');
+        }
+      });
+      return;
+    }
+
+    if (glowRafId) return;
+    const tick = (now) => {
+      if (isDisposed || !state.isPlaying) {
+        glowRafId = null;
+        return;
+      }
+      if (now - lastGlowFrame >= 80) {
+        lastGlowFrame = now;
+        const energy = equalizer.getAudioEnergy();
+        const scale = (1 + energy * 0.14).toFixed(3);
+        const opacity = (0.48 + energy * 0.36).toFixed(2);
+        [npRefs?.artworkStage?.glowEl, dpRefs?.artworkStage?.glowEl].forEach((el) => {
+          if (el) {
+            el.style.setProperty('--sp-glow-scale', scale);
+            el.style.setProperty('--sp-glow-opacity', opacity);
+          }
+        });
+      }
+      glowRafId = requestAnimationFrame(tick);
+    };
+    glowRafId = requestAnimationFrame(tick);
+  }
+
+  function renderDesktopTopBar() {
+    desktopTopBar.innerHTML = '';
+
+    const leftNav = document.createElement('div');
+    leftNav.className = 'flex items-center gap-2';
+
+    const navItems = [
+      { id: 'home', label: 'Home', icon: 'home' },
+      { id: 'search', label: 'Cari', icon: 'search' },
+      { id: 'library', label: 'Koleksi Kamu', icon: 'layers' },
+    ];
+
+    navItems.forEach((item) => {
+      const active =
+        state.activeTab === item.id ||
+        (item.id === 'library' && state.activeTab === 'playlist');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        'inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ' +
+        (active
+          ? 'bg-white text-[#121212]'
+          : 'bg-white/[0.06] text-[#d4d4d8] hover:bg-white/[0.12] hover:text-white');
+      btn.appendChild(createIcon(item.icon, 15));
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      btn.appendChild(lbl);
+      btn.addEventListener('click', () => {
+        state.activeTab = item.id;
+        renderMainView();
+        renderNavBar();
+      });
+      leftNav.appendChild(btn);
+    });
+
+    const createBtn = document.createElement('button');
+    createBtn.type = 'button';
+    createBtn.className =
+      'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/[0.06] hover:bg-white/[0.14] text-xs font-bold text-white whitespace-nowrap cursor-pointer transition-colors';
+    createBtn.appendChild(createIcon('plus', 15));
+    const cLbl = document.createElement('span');
+    cLbl.textContent = 'Buat Playlist';
+    createBtn.appendChild(cLbl);
+    createBtn.addEventListener('click', () => {
+      state.activeModal = 'create-playlist';
+      renderOverlays();
+    });
+    leftNav.appendChild(createBtn);
+
+    const rightTools = document.createElement('div');
+    rightTools.className = 'flex items-center gap-2';
+
+    const activePresetObj = EQ_PRESETS.find((p) => p.id === state.eqPreset);
+    const eqShortcut = document.createElement('button');
+    eqShortcut.type = 'button';
+    eqShortcut.className =
+      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ' +
+      (state.eqEnabled
+        ? 'bg-[#1ed760]/15 text-[#1ed760] border border-[#1ed760]/40 hover:bg-[#1ed760]/25'
+        : 'bg-white/[0.06] text-[#a7a7a7] hover:text-white border border-white/10');
+    eqShortcut.appendChild(createIcon('sliders', 14));
+    const eqTxt = document.createElement('span');
+    eqTxt.textContent = state.eqEnabled
+      ? `EQ: ${activePresetObj ? activePresetObj.label : 'Custom'}`
+      : 'EQ: Off';
+    eqShortcut.appendChild(eqTxt);
+    eqShortcut.addEventListener('click', () => {
+      state.desktopPanelOpen = true;
+      state.desktopPanelTab = 'eq';
+      updatePlayerPreferences({ desktopPanelOpen: true, desktopPanelTab: 'eq' });
+      syncDesktopShellLayout();
+      renderDesktopTopBar();
+      renderDesktopSidePanel({ force: true });
+    });
+
+    const togglePanelBtn = document.createElement('button');
+    togglePanelBtn.type = 'button';
+    togglePanelBtn.className =
+      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-xs font-bold text-white whitespace-nowrap cursor-pointer transition-colors';
+    togglePanelBtn.appendChild(createIcon('music', 14));
+    const tpTxt = document.createElement('span');
+    tpTxt.textContent = state.desktopPanelOpen ? 'Tutup Panel' : 'Buka Panel';
+    togglePanelBtn.appendChild(tpTxt);
+    togglePanelBtn.addEventListener('click', () => {
+      state.desktopPanelOpen = !state.desktopPanelOpen;
+      updatePlayerPreferences({ desktopPanelOpen: state.desktopPanelOpen });
+      syncDesktopShellLayout();
+      renderDesktopTopBar();
+      renderDesktopSidePanel({ force: true });
+    });
+
+    rightTools.append(eqShortcut, togglePanelBtn);
+    desktopTopBar.append(leftNav, rightTools);
+  }
+
   function renderNavBar() {
+    renderDesktopTopBar();
     navBar.innerHTML = '';
     const items = [
       { id: 'home', label: 'Home', icon: 'home' },
@@ -412,10 +831,12 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     }
 
     miniBar.classList.remove('hidden');
-    syncFooterAndToastSpacing();
+    syncDesktopShellLayout();
 
     miniCoverSlot.innerHTML = '';
-    miniCoverSlot.appendChild(createSpThumb(track.thumbnail, track.title, 'w-11 h-11', 'rounded-md'));
+    miniCoverSlot.appendChild(
+      createSpThumb(track.thumbnail, track.title, 'w-11 h-11', 'rounded-md', track.rawThumbnail)
+    );
     miniTitle.textContent = track.title || 'Tanpa Judul';
     miniArtist.textContent = track.artist || 'Artis Tidak Diketahui';
 
@@ -445,74 +866,121 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   }
 
   function syncNowPlayingControlsState() {
+    startOrStopGlowLoop();
+
     if (fullLyricsRefs?.ppBtn) {
       fullLyricsRefs.ppBtn.innerHTML = '';
       fullLyricsRefs.ppBtn.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 24));
       fullLyricsRefs.ppBtn.setAttribute('aria-label', state.isPlaying ? 'Jeda lagu' : 'Putar lagu');
     }
 
-    if (!npRefs || !state.nowPlayingOpen || !state.currentTrack) return;
-
-    if (npRefs.playBtn) {
-      npRefs.playBtn.innerHTML = '';
-      npRefs.playBtn.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 28));
-      npRefs.playBtn.setAttribute('aria-label', state.isPlaying ? 'Jeda lagu' : 'Putar lagu');
-    }
-
-    if (npRefs.art) {
-      npRefs.art.classList.toggle('scale-100', state.isPlaying);
-      npRefs.art.classList.toggle('scale-[0.94]', !state.isPlaying);
-      npRefs.art.classList.toggle('opacity-90', !state.isPlaying);
-    }
-
-    if (npRefs.likeSlot) {
-      const track = state.currentTrack;
-      npRefs.likeSlot.innerHTML = '';
-      npRefs.likeSlot.appendChild(
-        createLikeCircleBtn(
-          isSongLiked(track.id),
-          () => {
-            const liked = toggleLikeSong(track);
-            showToast(liked ? 'Disimpan ke Lagu yang Disukai.' : 'Dihapus dari Lagu yang Disukai.');
-            syncMiniPlayer();
-            syncNowPlayingControlsState();
-            renderMainView();
-          },
-          26
-        )
-      );
-    }
-
-    if (npRefs.shuffleBtn) {
-      npRefs.shuffleBtn.className =
-        'relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors ' +
-        (state.shuffle ? 'text-[#1ed760]' : 'text-white/75 hover:text-white');
-      npRefs.shuffleBtn.innerHTML = '';
-      npRefs.shuffleBtn.appendChild(createIcon('shuffle', 20));
-      if (state.shuffle) {
-        const dot = document.createElement('span');
-        dot.className = 'absolute bottom-1 w-1 h-1 rounded-full bg-[#1ed760]';
-        npRefs.shuffleBtn.appendChild(dot);
+    // Sync Mobile Now Playing Sheet controls
+    if (npRefs && state.nowPlayingOpen && state.currentTrack) {
+      if (npRefs.playBtn) {
+        npRefs.playBtn.innerHTML = '';
+        npRefs.playBtn.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 28));
+        npRefs.playBtn.setAttribute('aria-label', state.isPlaying ? 'Jeda lagu' : 'Putar lagu');
+      }
+      if (npRefs.artworkStage) {
+        npRefs.artworkStage.setPlaying(state.isPlaying);
+        npRefs.artworkStage.setMode(state.coverMode);
+      }
+      if (npRefs.likeSlot) {
+        const track = state.currentTrack;
+        npRefs.likeSlot.innerHTML = '';
+        npRefs.likeSlot.appendChild(
+          createLikeCircleBtn(
+            isSongLiked(track.id),
+            () => {
+              const liked = toggleLikeSong(track);
+              showToast(liked ? 'Disimpan ke Lagu yang Disukai.' : 'Dihapus dari Lagu yang Disukai.');
+              syncMiniPlayer();
+              syncNowPlayingControlsState();
+              renderMainView();
+            },
+            26
+          )
+        );
+      }
+      if (npRefs.shuffleBtn) {
+        npRefs.shuffleBtn.className =
+          'relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors ' +
+          (state.shuffle ? 'text-[#1ed760]' : 'text-white/75 hover:text-white');
+        npRefs.shuffleBtn.innerHTML = '';
+        npRefs.shuffleBtn.appendChild(createIcon('shuffle', 20));
+        if (state.shuffle) {
+          const dot = document.createElement('span');
+          dot.className = 'absolute bottom-1 w-1 h-1 rounded-full bg-[#1ed760]';
+          npRefs.shuffleBtn.appendChild(dot);
+        }
+      }
+      if (npRefs.repeatBtn) {
+        npRefs.repeatBtn.className =
+          'relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors ' +
+          (state.repeat !== 'off' ? 'text-[#1ed760]' : 'text-white/75 hover:text-white');
+        npRefs.repeatBtn.innerHTML = '';
+        npRefs.repeatBtn.appendChild(createIcon('repeat', 20));
+        if (state.repeat === 'one') {
+          const oneTag = document.createElement('span');
+          oneTag.className =
+            'absolute -top-0.5 right-0.5 text-[9px] font-black bg-[#1ed760] text-black rounded-full w-3.5 h-3.5 flex items-center justify-center';
+          oneTag.textContent = '1';
+          npRefs.repeatBtn.appendChild(oneTag);
+        }
+        if (state.repeat !== 'off') {
+          const dot = document.createElement('span');
+          dot.className = 'absolute bottom-1 w-1 h-1 rounded-full bg-[#1ed760]';
+          npRefs.repeatBtn.appendChild(dot);
+        }
       }
     }
 
-    if (npRefs.repeatBtn) {
-      npRefs.repeatBtn.className =
-        'relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors ' +
-        (state.repeat !== 'off' ? 'text-[#1ed760]' : 'text-white/75 hover:text-white');
-      npRefs.repeatBtn.innerHTML = '';
-      npRefs.repeatBtn.appendChild(createIcon('repeat', 20));
-      if (state.repeat === 'one') {
-        const oneTag = document.createElement('span');
-        oneTag.className =
-          'absolute -top-0.5 right-0.5 text-[9px] font-black bg-[#1ed760] text-black rounded-full w-3.5 h-3.5 flex items-center justify-center';
-        oneTag.textContent = '1';
-        npRefs.repeatBtn.appendChild(oneTag);
+    // Sync Desktop Side Panel controls
+    if (dpRefs && state.desktopPanelOpen && state.currentTrack) {
+      if (dpRefs.playBtn) {
+        dpRefs.playBtn.innerHTML = '';
+        dpRefs.playBtn.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 20));
+        dpRefs.playBtn.setAttribute('aria-label', state.isPlaying ? 'Jeda lagu' : 'Putar lagu');
       }
-      if (state.repeat !== 'off') {
-        const dot = document.createElement('span');
-        dot.className = 'absolute bottom-1 w-1 h-1 rounded-full bg-[#1ed760]';
-        npRefs.repeatBtn.appendChild(dot);
+      if (dpRefs.artworkStage) {
+        dpRefs.artworkStage.setPlaying(state.isPlaying);
+        dpRefs.artworkStage.setMode(state.coverMode);
+      }
+      if (dpRefs.likeSlot) {
+        const track = state.currentTrack;
+        dpRefs.likeSlot.innerHTML = '';
+        dpRefs.likeSlot.appendChild(
+          createLikeCircleBtn(
+            isSongLiked(track.id),
+            () => {
+              const liked = toggleLikeSong(track);
+              showToast(liked ? 'Disimpan ke Lagu yang Disukai.' : 'Dihapus dari Lagu yang Disukai.');
+              syncMiniPlayer();
+              syncNowPlayingControlsState();
+              renderMainView();
+            },
+            22
+          )
+        );
+      }
+      if (dpRefs.shuffleBtn) {
+        dpRefs.shuffleBtn.className =
+          'relative w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ' +
+          (state.shuffle ? 'text-[#1ed760]' : 'text-white/70 hover:text-white');
+      }
+      if (dpRefs.repeatBtn) {
+        dpRefs.repeatBtn.className =
+          'relative w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ' +
+          (state.repeat !== 'off' ? 'text-[#1ed760]' : 'text-white/70 hover:text-white');
+        dpRefs.repeatBtn.innerHTML = '';
+        dpRefs.repeatBtn.appendChild(createIcon('repeat', 16));
+        if (state.repeat === 'one') {
+          const oneTag = document.createElement('span');
+          oneTag.className =
+            'absolute -top-0.5 right-0 text-[8px] font-black bg-[#1ed760] text-black rounded-full w-3.5 h-3.5 flex items-center justify-center';
+          oneTag.textContent = '1';
+          dpRefs.repeatBtn.appendChild(oneTag);
+        }
       }
     }
   }
@@ -560,7 +1028,27 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
       npRefs.timeTotal.textContent = formatDuration(dur);
     }
 
-    // Sync active lyric line in preview card and fullscreen lyrics view
+    if (dpRefs?.seekSlider) {
+      if (!state.isSeeking) {
+        dpRefs.seekSlider.max = String(dur > 0 ? dur : 100);
+        dpRefs.seekSlider.value = String(dur > 0 ? Math.min(curr, dur) : 0);
+        dpRefs.seekSlider.style.setProperty('--range-pct', `${pct.toFixed(2)}%`);
+        dpRefs.timeCurr.textContent = formatDuration(curr);
+      }
+      dpRefs.timeTotal.textContent = formatDuration(dur);
+    }
+
+    if (fullLyricsRefs?.seekSlider) {
+      if (!state.isSeeking) {
+        fullLyricsRefs.seekSlider.max = String(dur > 0 ? dur : 100);
+        fullLyricsRefs.seekSlider.value = String(dur > 0 ? Math.min(curr, dur) : 0);
+        fullLyricsRefs.seekSlider.style.setProperty('--range-pct', `${pct.toFixed(2)}%`);
+        fullLyricsRefs.timeCurr.textContent = formatLyricClock(curr);
+      }
+      fullLyricsRefs.timeTotal.textContent = formatLyricClock(dur);
+    }
+
+    // Sync active lyric line in preview card, side panel, and fullscreen lyrics view
     if (state.lyricsData?.status === 'synced' && Array.isArray(state.lyricsData.lines)) {
       const nextLyricIdx = findActiveLyricIndex(state.lyricsData.lines, curr);
       if (nextLyricIdx !== state.activeLyricIndex) {
@@ -570,27 +1058,358 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     }
   }
 
+  function getSpLyricStateAttr(index, activeIdx) {
+    if (activeIdx < 0) return 'upcoming';
+    if (index === activeIdx) return 'active';
+    if (index < activeIdx) return 'past';
+    if (index === activeIdx + 1) return 'next';
+    return 'upcoming';
+  }
+
+  function getSpActiveRawLines() {
+    if (state.lyricsData?.status === 'synced' && Array.isArray(state.lyricsData.lines)) {
+      return state.lyricsData.lines.map((l) => l.text);
+    }
+    if (state.lyricsData?.status === 'plain' && Array.isArray(state.lyricsData.plainLines)) {
+      return state.lyricsData.plainLines;
+    }
+    return [];
+  }
+
+  function getSpTranslatedLines() {
+    const track = state.currentTrack;
+    const rawLines = getSpActiveRawLines();
+    if (!track || !state.lyricsTranslationEnabled || rawLines.length === 0) return [];
+    const expectedKey = `${track.id}::${state.lyricsTranslationLang}::${rawLines.length}`;
+    if (
+      state.lyricsTranslationData?.key === expectedKey &&
+      Array.isArray(state.lyricsTranslationData.translations)
+    ) {
+      return state.lyricsTranslationData.translations;
+    }
+    return [];
+  }
+
+  let spPrewarmTimer = null;
+
+  function renderSpTranslationSlot(slotEl, compact, popoverDirection) {
+    if (!slotEl) return;
+    slotEl.innerHTML = '';
+    if (state.lyricsViewTab !== 'lyrics' || getSpActiveRawLines().length === 0) return;
+    slotEl.appendChild(
+      createTranslationPillControl({
+        enabled: state.lyricsTranslationEnabled,
+        langCode: state.lyricsTranslationLang,
+        loading: state.lyricsTranslationLoading,
+        compact,
+        popoverDirection,
+        createIcon,
+        onToggle: () => {
+          const next = !state.lyricsTranslationEnabled;
+          state.lyricsTranslationEnabled = next;
+          saveLyricsPrefs({ translationEnabled: next });
+          if (next) {
+            ensureSpLyricsTranslation();
+          } else {
+            patchSpLyricSubtitles();
+          }
+        },
+        onSelectLang: (code) => {
+          state.lyricsTranslationEnabled = true;
+          state.lyricsTranslationLang = code;
+          state.lyricsTranslationData = null;
+          saveLyricsPrefs({ translationEnabled: true, translationLang: code });
+          ensureSpLyricsTranslation();
+        },
+      })
+    );
+  }
+
+  function patchSpSubtitleNodes(rows, rawLines, translations, getCls, useP = false) {
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    rows.forEach((row, i) => {
+      const existing = row.querySelector('.trove-lyric-sub');
+      const raw = rawLines[i];
+      const tr = translations[i];
+      if ((raw === undefined || String(raw).trim()) && tr && tr.trim()) {
+        const cls = getCls(i);
+        if (existing) {
+          existing.className = cls;
+          existing.textContent = tr;
+        } else {
+          const sub = document.createElement(useP ? 'p' : 'span');
+          sub.className = cls;
+          sub.textContent = tr;
+          row.appendChild(sub);
+        }
+      } else if (existing) {
+        existing.remove();
+      }
+    });
+  }
+
+  function patchSpLyricSubtitles() {
+    const translations = getSpTranslatedLines();
+    const res = state.lyricsData;
+    const rawLines = res?.status === 'plain' ? res.plainLines || [] : [];
+
+    // 1. Mobile Now Playing preview card
+    if (npRefs?.previewLineEls && npRefs.previewLineEls.length > 0 && res?.status === 'synced') {
+      patchSpSubtitleNodes(
+        npRefs.previewLineEls,
+        res.lines.map((l) => l.text),
+        translations,
+        (i) => {
+          const st = getSpLyricStateAttr(i, state.activeLyricIndex);
+          return `trove-lyric-sub text-xs sm:text-[13px] font-semibold leading-snug ${
+            st === 'active' ? 'text-white/95' : 'text-white/55'
+          }`;
+        },
+        false
+      );
+    } else if (state.nowPlayingOpen) {
+      renderLyricsCardIntoSlot();
+    }
+
+    // 2. Desktop side panel
+    if (dpRefs && state.desktopPanelOpen && state.desktopPanelTab === 'lyrics') {
+      renderSpTranslationSlot(dpRefs.translateSlot, true, 'down');
+      if (res?.status === 'synced' && dpRefs.lyricLines) {
+        patchSpSubtitleNodes(
+          dpRefs.lyricLines,
+          res.lines.map((l) => l.text),
+          translations,
+          (i) => {
+            const st = getSpLyricStateAttr(i, state.activeLyricIndex);
+            return `trove-lyric-sub text-xs font-semibold leading-snug ${
+              st === 'active' ? 'text-[#1ed760]/95' : 'text-white/55'
+            }`;
+          },
+          false
+        );
+      } else if (res?.status === 'plain' && dpRefs.plainRows) {
+        patchSpSubtitleNodes(
+          dpRefs.plainRows,
+          rawLines,
+          translations,
+          () => 'trove-lyric-sub text-xs font-semibold text-white/55',
+          true
+        );
+      }
+    }
+
+    // 3. Fullscreen lyrics overlay
+    if (fullLyricsRefs && state.fullLyricsOpen) {
+      renderSpTranslationSlot(fullLyricsRefs.translateSlot, false, 'up');
+      if (res?.status === 'synced' && fullLyricsRefs.lineEls) {
+        patchSpSubtitleNodes(
+          fullLyricsRefs.lineEls,
+          res.lines.map((l) => l.text),
+          translations,
+          (i) => {
+            const st = getSpLyricStateAttr(i, state.activeLyricIndex);
+            return `trove-lyric-sub text-sm sm:text-base font-semibold leading-snug ${
+              st === 'active'
+                ? 'text-white/95'
+                : st === 'next'
+                  ? 'text-white/75'
+                  : 'text-white/55'
+            }`;
+          },
+          false
+        );
+      } else if (res?.status === 'plain' && fullLyricsRefs.plainRows) {
+        patchSpSubtitleNodes(
+          fullLyricsRefs.plainRows,
+          rawLines,
+          translations,
+          () => 'trove-lyric-sub text-sm sm:text-base font-semibold text-white/60',
+          true
+        );
+      }
+    }
+  }
+
+  function prewarmSpLyricsTranslation() {
+    if (spPrewarmTimer) {
+      clearTimeout(spPrewarmTimer);
+      spPrewarmTimer = null;
+    }
+    const track = state.currentTrack;
+    const rawLines = getSpActiveRawLines();
+    if (!track || rawLines.length === 0) return;
+
+    const lang = state.lyricsTranslationLang || 'id';
+    const key = `${track.id}::${lang}::${rawLines.length}`;
+    if (state.lyricsTranslationData?.key === key) return;
+
+    const cached = getCachedLyricsTranslation(track.id, track.title, rawLines, lang);
+    if (cached && Array.isArray(cached.translations)) {
+      state.lyricsTranslationData = { key, translations: cached.translations };
+      return;
+    }
+
+    const trackIdSnapshot = track.id;
+    spPrewarmTimer = setTimeout(() => {
+      spPrewarmTimer = null;
+      if (isDisposed || state.currentTrack?.id !== trackIdSnapshot) return;
+      translateLyricsLines({
+        trackKey: trackIdSnapshot,
+        title: track.title,
+        artist: track.artist,
+        lines: rawLines,
+        targetLang: lang,
+      })
+        .then((res) => {
+          if (isDisposed || state.currentTrack?.id !== trackIdSnapshot) return;
+          if (!state.lyricsTranslationData || state.lyricsTranslationData.key === key) {
+            state.lyricsTranslationData = { key, translations: res.translations };
+          }
+        })
+        .catch(() => {
+          // Silent background pre-warm
+        });
+    }, 120);
+  }
+
+  async function ensureSpLyricsTranslation() {
+    const track = state.currentTrack;
+    const rawLines = getSpActiveRawLines();
+    if (!track || !state.lyricsTranslationEnabled || rawLines.length === 0) return;
+
+    const key = `${track.id}::${state.lyricsTranslationLang}::${rawLines.length}`;
+    if (state.lyricsTranslationData?.key === key) {
+      patchSpLyricSubtitles();
+      return;
+    }
+
+    // Instant 0ms reveal from pre-warmed client cache
+    const cached = getCachedLyricsTranslation(
+      track.id,
+      track.title,
+      rawLines,
+      state.lyricsTranslationLang
+    );
+    if (cached && Array.isArray(cached.translations)) {
+      state.lyricsTranslationLoading = false;
+      state.lyricsTranslationData = { key, translations: cached.translations };
+      patchSpLyricSubtitles();
+      return;
+    }
+
+    if (translateAbort) translateAbort.abort();
+    translateAbort = new AbortController();
+    state.lyricsTranslationLoading = true;
+    patchSpLyricSubtitles();
+
+    try {
+      const res = await translateLyricsLines({
+        trackKey: track.id,
+        title: track.title,
+        artist: track.artist,
+        lines: rawLines,
+        targetLang: state.lyricsTranslationLang,
+        signal: translateAbort.signal,
+      });
+      if (isDisposed || state.currentTrack?.id !== track.id) return;
+
+      state.lyricsTranslationLoading = false;
+      state.lyricsTranslationData = { key, translations: res.translations };
+      patchSpLyricSubtitles();
+    } catch (err) {
+      if (err?.name === 'AbortError' || isDisposed) return;
+      state.lyricsTranslationLoading = false;
+      showToast(err instanceof Error ? err.message : 'Gagal menerjemahkan lirik.', 'error');
+      patchSpLyricSubtitles();
+    }
+  }
+
+  async function ensureSpSongMeaning(bypassCache = false) {
+    const track = state.currentTrack;
+    if (!track) return;
+
+    const key = `${track.id}::${state.lyricsTranslationLang}`;
+    if (!bypassCache && state.lyricsMeaningData?.key === key) return;
+
+    if (meaningAbort) meaningAbort.abort();
+    meaningAbort = new AbortController();
+    state.lyricsMeaningLoading = true;
+    state.lyricsMeaningError = '';
+    if (state.fullLyricsOpen && state.lyricsViewTab === 'meaning') {
+      renderFullLyricsOverlay();
+    }
+    if (state.desktopPanelOpen && state.desktopPanelTab === 'lyrics' && state.lyricsViewTab === 'meaning') {
+      renderDesktopSidePanel({ force: true });
+    }
+
+    const lyricsText = getSpActiveRawLines().join('\n');
+    try {
+      const meaning = await fetchSongMeaning({
+        trackKey: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album || '',
+        lyricsText,
+        targetLang: state.lyricsTranslationLang,
+        signal: meaningAbort.signal,
+        bypassCache,
+      });
+      if (isDisposed || state.currentTrack?.id !== track.id) return;
+
+      state.lyricsMeaningLoading = false;
+      state.lyricsMeaningData = { key, meaning };
+      if (state.fullLyricsOpen && state.lyricsViewTab === 'meaning') {
+        renderFullLyricsOverlay();
+      }
+      if (state.desktopPanelOpen && state.desktopPanelTab === 'lyrics' && state.lyricsViewTab === 'meaning') {
+        renderDesktopSidePanel({ force: true });
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' || isDisposed) return;
+      state.lyricsMeaningLoading = false;
+      state.lyricsMeaningError =
+        err instanceof Error ? err.message : 'Makna lagu belum tersedia saat ini.';
+      if (state.fullLyricsOpen && state.lyricsViewTab === 'meaning') {
+        renderFullLyricsOverlay();
+      }
+      if (state.desktopPanelOpen && state.desktopPanelTab === 'lyrics' && state.lyricsViewTab === 'meaning') {
+        renderDesktopSidePanel({ force: true });
+      }
+    }
+  }
+
+  function applyLineNodeState(el, lineState, subActiveCls, subIdleCls) {
+    el.dataset.lyricState = lineState;
+    const subEl = el.querySelector('.trove-lyric-sub');
+    if (subEl) {
+      subEl.className = `trove-lyric-sub font-semibold leading-snug ${
+        lineState === 'active' ? subActiveCls : subIdleCls
+      }`;
+    }
+  }
+
   function updateLiveLyricsHighlight() {
     const idx = state.activeLyricIndex;
-    if (npRefs?.lyricPreviewLines) {
-      const lines = state.lyricsData?.lines || [];
-      // Show a rolling window of 4-5 lines centered around active line
-      const start = Math.max(0, idx >= 0 ? idx - 1 : 0);
-      const slice = lines.slice(start, start + 5);
-      npRefs.lyricPreviewLines.innerHTML = '';
-      slice.forEach((lineObj, offset) => {
-        const realIdx = start + offset;
-        const p = document.createElement('p');
-        p.className =
-          'sp-lyric-line text-base sm:text-lg font-extrabold leading-snug ' +
-          (realIdx === idx
-            ? 'text-white scale-[1.01] origin-left'
-            : realIdx < idx
-              ? 'text-white/45'
-              : 'text-white/75');
-        p.textContent = lineObj.text;
-        npRefs.lyricPreviewLines.appendChild(p);
+
+    // 1. Mobile Now Playing preview window (persistent DOM nodes + smooth internal scroll)
+    if (npRefs?.previewLineEls && npRefs.previewLineEls.length > 0) {
+      npRefs.previewLineEls.forEach((el, i) => {
+        applyLineNodeState(
+          el,
+          getSpLyricStateAttr(i, idx),
+          'text-xs sm:text-[13px] text-white/95',
+          'text-xs sm:text-[13px] text-white/55'
+        );
       });
+      if (idx >= 0 && npRefs.previewLineEls[idx] && npRefs.lyricPreviewLines) {
+        const container = npRefs.lyricPreviewLines;
+        const activeEl = npRefs.previewLineEls[idx];
+        const targetTop = Math.max(
+          0,
+          activeEl.offsetTop - container.clientHeight / 2 + activeEl.offsetHeight / 2
+        );
+        container.scrollTo({ top: targetTop, behavior: 'smooth' });
+      }
     }
 
     if (npRefs?.topLyricSnippet && state.lyricsData?.status === 'synced') {
@@ -599,18 +1418,38 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
       npRefs.topLyricSnippet.classList.toggle('hidden', !activeLine);
     }
 
-    if (fullLyricsRefs?.lineEls) {
+    // 2. Desktop Side Panel lyrics tab
+    if (dpRefs?.lyricLines && dpRefs.lyricLines.length > 0) {
+      dpRefs.lyricLines.forEach((el, i) => {
+        const st = getSpLyricStateAttr(i, idx);
+        applyLineNodeState(
+          el,
+          st,
+          'text-xs text-[#1ed760]/95',
+          'text-xs text-white/55'
+        );
+        if (st === 'active') {
+          el.classList.add('text-[#1ed760]');
+        } else {
+          el.classList.remove('text-[#1ed760]');
+        }
+        if (i === idx && state.desktopPanelTab === 'lyrics' && state.lyricsViewTab === 'lyrics') {
+          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      });
+    }
+
+    // 3. Fullscreen Lyrics Overlay
+    if (fullLyricsRefs?.lineEls && fullLyricsRefs.lineEls.length > 0) {
       fullLyricsRefs.lineEls.forEach((el, i) => {
-        const isActive = i === idx;
-        const isPast = idx >= 0 && i < idx;
-        el.className =
-          'sp-lyric-line text-left text-xl sm:text-2xl font-extrabold leading-relaxed cursor-pointer py-1 ' +
-          (isActive
-            ? 'text-white scale-[1.02] origin-left'
-            : isPast
-              ? 'text-white/45 hover:text-white/80'
-              : 'text-white/70 hover:text-white');
-        if (isActive) {
+        const st = getSpLyricStateAttr(i, idx);
+        applyLineNodeState(
+          el,
+          st,
+          'text-sm sm:text-base text-white/95',
+          st === 'next' ? 'text-sm sm:text-base text-white/75' : 'text-sm sm:text-base text-white/55'
+        );
+        if (i === idx && state.lyricsViewTab === 'lyrics' && !state.fullLyricsUserScrolling) {
           el.scrollIntoView({ block: 'center', behavior: 'smooth' });
         }
       });
@@ -629,12 +1468,24 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
     // 2. Real Lyrics from /api/lyrics (LRCLIB)
     if (lyricsAbort) lyricsAbort.abort();
+    if (translateAbort) translateAbort.abort();
+    if (meaningAbort) meaningAbort.abort();
     lyricsAbort = new AbortController();
     state.lyricsTrackId = track.id;
     state.lyricsLoading = true;
     state.lyricsData = null;
     state.activeLyricIndex = -1;
+    state.lyricsTranslationLoading = false;
+    state.lyricsTranslationData = null;
+    state.lyricsMeaningLoading = false;
+    state.lyricsMeaningError = '';
+    state.lyricsMeaningData = null;
+    state.fullLyricsUserScrolling = false;
     if (state.nowPlayingOpen) renderLyricsCardIntoSlot();
+    if (state.fullLyricsOpen) renderFullLyricsOverlay();
+    if (state.desktopPanelOpen && state.desktopPanelTab === 'lyrics') {
+      renderDesktopSidePanel({ force: true });
+    }
 
     fetchTrackLyrics(track, { signal: lyricsAbort.signal })
       .then((res) => {
@@ -645,12 +1496,32 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
           res?.status === 'synced' ? findActiveLyricIndex(res.lines, audio.currentTime) : -1;
         if (state.nowPlayingOpen) renderLyricsCardIntoSlot();
         if (state.fullLyricsOpen) renderFullLyricsOverlay();
+        if (state.desktopPanelOpen && state.desktopPanelTab === 'lyrics') {
+          renderDesktopSidePanel({ force: true });
+        }
+        if (getSpActiveRawLines().length > 0) {
+          if (state.lyricsTranslationEnabled) {
+            ensureSpLyricsTranslation();
+          } else {
+            prewarmSpLyricsTranslation();
+          }
+        }
+        if (
+          state.lyricsViewTab === 'meaning' &&
+          (state.fullLyricsOpen || (state.desktopPanelOpen && state.desktopPanelTab === 'lyrics'))
+        ) {
+          ensureSpSongMeaning(false);
+        }
       })
       .catch((err) => {
         if (err?.name === 'AbortError' || isDisposed) return;
         state.lyricsLoading = false;
         state.lyricsData = { status: 'unavailable', lines: [], plainLines: [] };
         if (state.nowPlayingOpen) renderLyricsCardIntoSlot();
+        if (state.fullLyricsOpen) renderFullLyricsOverlay();
+        if (state.desktopPanelOpen && state.desktopPanelTab === 'lyrics') {
+          renderDesktopSidePanel({ force: true });
+        }
       });
 
     // 3. Real Artist Bio, Photo & Genre from Wikipedia + iTunes + JioSaavn
@@ -663,6 +1534,9 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     state.artistBioExpanded = false;
     state.artistProfile = null;
     if (state.nowPlayingOpen) renderArtistCardIntoSlot();
+    if (state.desktopPanelOpen && state.desktopPanelTab === 'now') {
+      renderDesktopSidePanel({ force: true });
+    }
 
     fetchArtistProfile(primaryArtist, { trackTitle: track.title, signal: artistAbort.signal })
       .then((profile) => {
@@ -673,11 +1547,17 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
           renderArtistCardIntoSlot();
           renderCreditsCardIntoSlot();
         }
+        if (state.desktopPanelOpen && state.desktopPanelTab === 'now') {
+          renderDesktopSidePanel({ force: true });
+        }
       })
       .catch((err) => {
         if (err?.name === 'AbortError' || isDisposed) return;
         state.artistLoading = false;
         if (state.nowPlayingOpen) renderArtistCardIntoSlot();
+        if (state.desktopPanelOpen && state.desktopPanelTab === 'now') {
+          renderDesktopSidePanel({ force: true });
+        }
       });
   }
 
@@ -708,6 +1588,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
     if (state.currentTrack && state.currentTrack.id === song.id) {
       if (audio.paused) {
+        equalizer.ensureConnected();
         try {
           await audio.play();
         } catch {
@@ -749,12 +1630,14 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
     recordRecentPlay(activeSong);
 
+    equalizer.ensureConnected();
     audio.src = playableUrl;
     audio.load();
     syncMiniPlayer();
     renderMainView();
     if (state.nowPlayingOpen) refreshNowPlayingSheet({ preserveScroll: false, animate: false });
     if (state.fullLyricsOpen) renderFullLyricsOverlay();
+    renderDesktopSidePanel({ force: true });
     loadTrackExtras(activeSong);
 
     try {
@@ -835,6 +1718,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     syncMiniPlayer();
     renderOverlays();
     renderMainView();
+    renderDesktopSidePanel({ force: true });
   }
 
   async function triggerDownload(song, listRef = null, index = -1) {
@@ -1042,7 +1926,11 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
           const nowLiked = toggleLikeSong(song);
           showToast(nowLiked ? 'Disimpan ke Lagu yang Disukai.' : 'Dihapus dari Lagu yang Disukai.');
           syncMiniPlayer();
+          syncNowPlayingControlsState();
           renderMainView();
+          if (state.desktopPanelOpen && state.desktopPanelTab === 'queue') {
+            renderDesktopSidePanel({ force: true });
+          }
         },
         20
       )
@@ -1182,6 +2070,23 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
     const right = document.createElement('div');
     right.className = 'flex items-center gap-1.5 shrink-0';
+
+    const mobileEqBtn = document.createElement('button');
+    mobileEqBtn.type = 'button';
+    mobileEqBtn.className =
+      'lg:hidden w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ' +
+      (state.eqEnabled
+        ? 'bg-[#1ed760]/15 text-[#1ed760] border border-[#1ed760]/40'
+        : 'text-white/85 hover:text-white hover:bg-white/10');
+    mobileEqBtn.setAttribute('aria-label', 'Buka Equalizer Audio');
+    mobileEqBtn.title = 'Equalizer Audio';
+    mobileEqBtn.appendChild(createIcon('sliders', 18));
+    mobileEqBtn.addEventListener('click', () => {
+      state.activeModal = 'eq';
+      renderOverlays();
+    });
+    right.appendChild(mobileEqBtn);
+
     rightNodes.forEach((n) => right.appendChild(n));
 
     bar.append(left, right);
@@ -1250,11 +2155,11 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
       });
       quickGrid.appendChild(likedTile);
 
-      // User playlists + curated quick mixes up to 8 total
+      // User playlists + curated quick mixes up to 8 total (with 4-grid collage!)
       const quickItems = [
         ...lib.playlists.slice(0, 3).map((pl) => ({
           title: pl.name,
-          cover: pl.songs[0]?.thumbnail || '',
+          songs: pl.songs || [],
           onClick: () => {
             state.selectedPlaylistId = pl.id;
             state.activeTab = 'playlist';
@@ -1264,7 +2169,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
         })),
         ...state.homeMixes.map((mix) => ({
           title: mix.title,
-          cover: mix.cover,
+          songs: mix.songs || [],
           onClick: () => {
             if (mix.songs[0]) {
               playTrackFromList(mix.songs[0], mix.songs, 0, mix.title);
@@ -1280,7 +2185,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
         tile.type = 'button';
         tile.className =
           'flex items-center gap-2.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] overflow-hidden text-left cursor-pointer sp-card-tap';
-        tile.appendChild(createSpThumb(q.cover, q.title, 'w-13 h-13', 'rounded-none'));
+        tile.appendChild(createPlaylistMosaicCover(q.songs, q.title, 'w-13 h-13', 'rounded-none'));
         const lbl = document.createElement('span');
         lbl.className = 'text-xs font-bold text-white line-clamp-2 pr-2';
         lbl.textContent = q.title;
@@ -1391,7 +2296,9 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
           const coverHolder = document.createElement('div');
           coverHolder.className = 'relative w-full aspect-square';
-          coverHolder.appendChild(createSpThumb(mix.cover, mix.title, 'w-full h-full', 'rounded-lg'));
+          coverHolder.appendChild(
+            createPlaylistMosaicCover(mix.songs, mix.title, 'w-full h-full', 'rounded-lg')
+          );
 
           const playBadge = document.createElement('span');
           playBadge.className =
@@ -1798,7 +2705,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
           kind: 'playlist',
           title: pl.name,
           subtitle: `Playlist • ${pl.songs.length} lagu`,
-          cover: pl.songs[0]?.thumbnail || '',
+          songs: pl.songs || [],
           onClick: () => {
             state.selectedPlaylistId = pl.id;
             state.activeTab = 'playlist';
@@ -1842,7 +2749,9 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
       const thumb =
         item.kind === 'liked'
           ? createLikedCover(thumbSize, rounded, state.libraryGrid ? 32 : 22)
-          : createSpThumb(item.cover, item.title, thumbSize, rounded);
+          : item.kind === 'playlist'
+            ? createPlaylistMosaicCover(item.songs, item.title, thumbSize, rounded)
+            : createSpThumb(item.cover, item.title, thumbSize, rounded);
 
       const meta = document.createElement('div');
       meta.className = 'min-w-0 flex-1';
@@ -1910,7 +2819,12 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     heroRow.appendChild(
       isLikedList
         ? createLikedCover('w-24 h-24 sm:w-32 sm:h-32', 'rounded-xl shadow-2xl', 40)
-        : createSpThumb(playlist.songs[0]?.thumbnail || '', playlist.name, 'w-24 h-24 sm:w-32 sm:h-32', 'rounded-xl shadow-2xl')
+        : createPlaylistMosaicCover(
+            playlist.songs,
+            playlist.name,
+            'w-24 h-24 sm:w-32 sm:h-32',
+            'rounded-xl shadow-2xl'
+          )
     );
 
     const info = document.createElement('div');
@@ -2027,16 +2941,15 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     heading.className = 'text-sm sm:text-base font-extrabold text-white';
     heading.textContent = 'Pratinjau lirik';
 
-    const badge = document.createElement('span');
-    badge.className =
-      'inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-bold text-white/85';
-    badge.textContent =
+    const statusLabel = document.createElement('span');
+    statusLabel.className = 'text-[11px] font-bold text-white/75';
+    statusLabel.textContent =
       state.lyricsData?.status === 'synced'
         ? 'Sinkron Real-Time'
         : state.lyricsData?.status === 'plain'
           ? 'Lirik Teks'
           : 'LRCLIB';
-    topRow.append(heading, badge);
+    topRow.append(heading, statusLabel);
     card.appendChild(topRow);
 
     if (state.lyricsLoading) {
@@ -2051,11 +2964,30 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     }
 
     const res = state.lyricsData;
+    const translations = getSpTranslatedLines();
     if (!res || res.status === 'unavailable') {
       const msg = document.createElement('p');
       msg.className = 'text-sm text-white/75 font-medium';
-      msg.textContent = 'Lirik untuk lagu ini belum tersedia di katalog LRCLIB.';
+      msg.textContent = 'Lirik untuk lagu ini belum tersedia, tetapi kamu bisa membuka Makna Lagu.';
       card.appendChild(msg);
+      const actRow = document.createElement('div');
+      actRow.className = 'flex flex-wrap items-center gap-2';
+      const meaningBtn = document.createElement('button');
+      meaningBtn.type = 'button';
+      meaningBtn.className =
+        'px-4 py-2 rounded-full bg-white text-[#121212] hover:bg-white/90 text-xs font-extrabold cursor-pointer transition-transform active:scale-95 inline-flex items-center gap-1.5';
+      meaningBtn.appendChild(createIcon('bookOpen', 14));
+      const mt = document.createElement('span');
+      mt.textContent = 'Makna Lagu';
+      meaningBtn.appendChild(mt);
+      meaningBtn.addEventListener('click', () => {
+        state.lyricsViewTab = 'meaning';
+        state.fullLyricsOpen = true;
+        renderFullLyricsOverlay();
+        ensureSpSongMeaning(false);
+      });
+      actRow.appendChild(meaningBtn);
+      card.appendChild(actRow);
       slot.appendChild(card);
       return;
     }
@@ -2070,31 +3002,93 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     }
 
     const previewBox = document.createElement('div');
-    previewBox.className = 'flex flex-col gap-1.5';
+    previewBox.className = 'sp-lyric-preview-window max-h-[196px] overflow-y-auto flex flex-col gap-2 py-2 px-0.5';
     npRefs.lyricPreviewLines = previewBox;
+    npRefs.previewLineEls = [];
 
     if (res.status === 'synced') {
-      updateLiveLyricsHighlight();
+      res.lines.forEach((lineObj, i) => {
+        const lineState = getSpLyricStateAttr(i, state.activeLyricIndex);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.lyricState = lineState;
+        btn.className =
+          'sp-lyric-line text-left text-base sm:text-lg font-extrabold leading-snug cursor-pointer flex flex-col gap-0.5';
+
+        const mainSpan = document.createElement('span');
+        mainSpan.textContent = lineObj.text;
+        btn.appendChild(mainSpan);
+
+        const tr = translations[i];
+        if (tr && tr.trim()) {
+          const subSpan = document.createElement('span');
+          subSpan.className =
+            'trove-lyric-sub text-xs sm:text-[13px] font-semibold leading-snug ' +
+            (lineState === 'active' ? 'text-white/95' : 'text-white/55');
+          subSpan.textContent = tr;
+          btn.appendChild(subSpan);
+        }
+
+        btn.addEventListener('click', () => {
+          if (audio.readyState >= 1) {
+            audio.currentTime = lineObj.time;
+            if (audio.paused) audio.play().catch(() => {});
+          }
+        });
+        npRefs.previewLineEls.push(btn);
+        previewBox.appendChild(btn);
+      });
+      queueMicrotask(() => updateLiveLyricsHighlight());
     } else {
-      res.plainLines.slice(0, 6).forEach((line) => {
+      res.plainLines.slice(0, 6).forEach((line, i) => {
+        const row = document.createElement('div');
+        row.className = 'flex flex-col gap-0.5';
         const p = document.createElement('p');
         p.className = 'text-base sm:text-lg font-extrabold text-white/90 leading-snug';
         p.textContent = line;
-        previewBox.appendChild(p);
+        row.appendChild(p);
+        const tr = translations[i];
+        if (line.trim() && tr && tr.trim()) {
+          const sub = document.createElement('p');
+          sub.className = 'trove-lyric-sub text-xs sm:text-[13px] font-semibold text-white/60';
+          sub.textContent = tr;
+          row.appendChild(sub);
+        }
+        previewBox.appendChild(row);
       });
     }
+
+    const actions = document.createElement('div');
+    actions.className = 'flex flex-wrap items-center gap-2 pt-1';
 
     const expandBtn = document.createElement('button');
     expandBtn.type = 'button';
     expandBtn.className =
-      'self-start mt-1 px-4 py-2 rounded-full bg-white text-[#121212] hover:bg-white/90 text-xs font-extrabold cursor-pointer transition-transform active:scale-95';
+      'px-4 py-2 rounded-full bg-white text-[#121212] hover:bg-white/90 text-xs font-extrabold cursor-pointer transition-transform active:scale-95';
     expandBtn.textContent = 'Tampilkan lirik';
     expandBtn.addEventListener('click', () => {
+      state.lyricsViewTab = 'lyrics';
       state.fullLyricsOpen = true;
       renderFullLyricsOverlay();
     });
 
-    card.append(previewBox, expandBtn);
+    const meaningBtn = document.createElement('button');
+    meaningBtn.type = 'button';
+    meaningBtn.className =
+      'px-4 py-2 rounded-full bg-white/14 hover:bg-white/22 text-white text-xs font-extrabold cursor-pointer transition-transform active:scale-95 inline-flex items-center gap-1.5';
+    meaningBtn.appendChild(createIcon('bookOpen', 14));
+    const mSpan = document.createElement('span');
+    mSpan.textContent = 'Makna Lagu';
+    meaningBtn.appendChild(mSpan);
+    meaningBtn.addEventListener('click', () => {
+      state.lyricsViewTab = 'meaning';
+      state.fullLyricsOpen = true;
+      renderFullLyricsOverlay();
+      ensureSpSongMeaning(false);
+    });
+
+    actions.append(expandBtn, meaningBtn);
+    card.append(previewBox, actions);
     slot.appendChild(card);
   }
 
@@ -2388,19 +3382,23 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
     topBar.append(downBtn, ctxCol, menuBtn);
 
-    // Album Art with tactile play/pause scale
+    // Artwork Stage: HD Glow + Spinning Vinyl Disc + Mode Switcher
     const artHolder = document.createElement('div');
-    artHolder.className = 'py-2 flex items-center justify-center';
-    const art = createSpThumb(
-      track.thumbnail,
-      track.title,
-      'w-full max-w-[330px] aspect-square shadow-[0_24px_56px_rgba(0,0,0,0.6)] transition-transform duration-300 ' +
-        (state.isPlaying ? 'scale-100' : 'scale-[0.94] opacity-90'),
-      'rounded-xl'
-    );
-    artHolder.appendChild(art);
+    artHolder.className = 'py-1 flex items-center justify-center';
+    const artworkStage = createArtworkStage({
+      track,
+      coverMode: state.coverMode,
+      isPlaying: state.isPlaying,
+      maxWidthClass: 'max-w-[300px]',
+      onChangeMode: (nextMode) => {
+        state.coverMode = nextMode;
+        updatePlayerPreferences({ coverMode: nextMode });
+        syncNowPlayingControlsState();
+      },
+    });
+    artHolder.appendChild(artworkStage.root);
 
-    // Live single-line lyric snippet above title (like Screenshot 8 when scrolling!)
+    // Live single-line lyric snippet above title
     const topLyricSnippet = document.createElement('p');
     topLyricSnippet.className =
       'hidden text-xs font-bold text-[#1ed760] truncate text-center -mt-1';
@@ -2498,6 +3496,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     playBtn.className =
       'w-16 h-16 rounded-full bg-white text-[#121212] flex items-center justify-center shadow-xl cursor-pointer hover:scale-105 transition-transform active:scale-95';
     playBtn.addEventListener('click', async () => {
+      equalizer.ensureConnected();
       if (audio.paused) {
         try {
           await audio.play();
@@ -2534,9 +3533,12 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
     controlsRow.append(shuffleBtn, prevBtn, playBtn, nextBtn, repeatBtn);
 
-    // Secondary Utility Strip (Download, Share, Queue)
+    // Secondary Utility Strip (Download, Equalizer, Share, Queue)
     const utilRow = document.createElement('div');
-    utilRow.className = 'flex items-center justify-between pt-1';
+    utilRow.className = 'flex items-center justify-between gap-2 pt-1';
+
+    const leftUtils = document.createElement('div');
+    leftUtils.className = 'flex items-center gap-2';
 
     const dlAction = document.createElement('button');
     dlAction.type = 'button';
@@ -2549,6 +3551,27 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     dlAction.addEventListener('click', () =>
       triggerDownload(track, state.queue, state.currentIndex)
     );
+
+    const activePresetObj = EQ_PRESETS.find((p) => p.id === state.eqPreset);
+    const eqAction = document.createElement('button');
+    eqAction.type = 'button';
+    eqAction.className =
+      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ' +
+      (state.eqEnabled
+        ? 'bg-[#1ed760]/20 text-[#1ed760] border border-[#1ed760]/40'
+        : 'bg-white/10 hover:bg-white/15 text-white');
+    eqAction.appendChild(createIcon('sliders', 14));
+    const eqTxt = document.createElement('span');
+    eqTxt.textContent = state.eqEnabled
+      ? `EQ · ${activePresetObj ? activePresetObj.label : 'Custom'}`
+      : 'Equalizer';
+    eqAction.appendChild(eqTxt);
+    eqAction.addEventListener('click', () => {
+      state.activeModal = 'eq';
+      renderOverlays();
+    });
+
+    leftUtils.append(dlAction, eqAction);
 
     const rightUtils = document.createElement('div');
     rightUtils.className = 'flex items-center gap-2';
@@ -2581,7 +3604,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     });
 
     rightUtils.append(shareBtn, queueBtn);
-    utilRow.append(dlAction, rightUtils);
+    utilRow.append(leftUtils, rightUtils);
 
     // Discovery Cards below controls (Lyrics Preview, About Artist, Credits)
     const lyricsSlot = document.createElement('div');
@@ -2591,7 +3614,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     npRefs = {
       overlay,
       backdrop: overlay,
-      art,
+      artworkStage,
       playBtn,
       likeSlot,
       shuffleBtn,
@@ -2630,7 +3653,759 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     return overlay;
   }
 
-  // FULL-SCREEN LYRICS OVERLAY
+  // =========================================================================
+  // 5-BAND AUDIO EQUALIZER PANEL & CURVE BUILDER
+  // =========================================================================
+
+  function buildEqCurveSvg(bands, enabled) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 260 68');
+    svg.setAttribute('class', 'w-full h-16 rounded-xl bg-black/35 border border-white/10');
+    svg.setAttribute('aria-hidden', 'true');
+
+    // Center 0 dB reference line
+    const zeroLine = document.createElementNS(svgNS, 'line');
+    zeroLine.setAttribute('x1', '0');
+    zeroLine.setAttribute('x2', '260');
+    zeroLine.setAttribute('y1', '34');
+    zeroLine.setAttribute('y2', '34');
+    zeroLine.setAttribute('stroke', 'rgba(255,255,255,0.14)');
+    zeroLine.setAttribute('stroke-dasharray', '3 3');
+    svg.appendChild(zeroLine);
+
+    const pts = bands.map((db, i) => {
+      const x = 22 + i * 54;
+      const clamped = enabled ? Math.max(-12, Math.min(12, Number(db) || 0)) : 0;
+      const y = 34 - (clamped / 12) * 24;
+      return { x, y };
+    });
+
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const midX = (pts[i].x + pts[i + 1].x) / 2;
+      d += ` C ${midX} ${pts[i].y}, ${midX} ${pts[i + 1].y}, ${pts[i + 1].x} ${pts[i + 1].y}`;
+    }
+
+    const areaPath = document.createElementNS(svgNS, 'path');
+    areaPath.setAttribute('d', `${d} L ${pts[pts.length - 1].x} 68 L ${pts[0].x} 68 Z`);
+    areaPath.setAttribute('fill', enabled ? 'rgba(30,215,96,0.16)' : 'rgba(255,255,255,0.06)');
+    svg.appendChild(areaPath);
+
+    const strokePath = document.createElementNS(svgNS, 'path');
+    strokePath.setAttribute('d', d);
+    strokePath.setAttribute('fill', 'none');
+    strokePath.setAttribute('stroke', enabled ? '#1ed760' : '#727272');
+    strokePath.setAttribute('stroke-width', '2.4');
+    strokePath.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(strokePath);
+
+    pts.forEach((p) => {
+      const dot = document.createElementNS(svgNS, 'circle');
+      dot.setAttribute('cx', String(p.x));
+      dot.setAttribute('cy', String(p.y));
+      dot.setAttribute('r', '3.2');
+      dot.setAttribute('fill', enabled ? '#ffffff' : '#727272');
+      svg.appendChild(dot);
+    });
+
+    return svg;
+  }
+
+  function buildEqualizerCard({ onDone } = {}) {
+    const card = document.createElement('div');
+    card.className = 'flex flex-col gap-3.5';
+
+    // Top row: Power toggle & Reset
+    const top = document.createElement('div');
+    top.className = 'flex items-center justify-between gap-2';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className =
+      'inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-colors ' +
+      (state.eqEnabled
+        ? 'bg-[#1ed760] text-[#000000]'
+        : 'bg-white/10 text-[#b3b3b3] hover:text-white');
+    toggleBtn.textContent = state.eqEnabled ? 'Equalizer Aktif' : 'Equalizer Nonaktif';
+    toggleBtn.addEventListener('click', () => {
+      state.eqEnabled = !state.eqEnabled;
+      equalizer.ensureConnected();
+      equalizer.setEnabled(state.eqEnabled);
+      updatePlayerPreferences({ eqEnabled: state.eqEnabled });
+      renderDesktopTopBar();
+      if (onDone) onDone();
+      else renderDesktopSidePanel({ force: true });
+    });
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className =
+      'px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer';
+    resetBtn.textContent = 'Reset Flat';
+    resetBtn.addEventListener('click', () => {
+      state.eqPreset = 'flat';
+      state.eqBands = [0, 0, 0, 0, 0];
+      state.eqEnabled = true;
+      equalizer.ensureConnected();
+      equalizer.setEnabled(true);
+      equalizer.setBands(state.eqBands);
+      updatePlayerPreferences({
+        eqEnabled: true,
+        eqPreset: 'flat',
+        eqBands: state.eqBands,
+      });
+      renderDesktopTopBar();
+      if (onDone) onDone();
+      else renderDesktopSidePanel({ force: true });
+    });
+
+    top.append(toggleBtn, resetBtn);
+    card.appendChild(top);
+
+    // Preset chips
+    const presetGrid = document.createElement('div');
+    presetGrid.className = 'flex flex-wrap items-center gap-1.5';
+    EQ_PRESETS.forEach((preset) => {
+      const active = state.eqPreset === preset.id;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className =
+        'px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ' +
+        (active
+          ? 'bg-white text-[#121212]'
+          : 'bg-[#242424] text-[#d4d4d8] hover:bg-[#303030] hover:text-white');
+      chip.textContent = preset.label;
+      chip.addEventListener('click', () => {
+        state.eqEnabled = true;
+        state.eqPreset = preset.id;
+        state.eqBands = [...preset.bands];
+        equalizer.ensureConnected();
+        equalizer.setEnabled(true);
+        equalizer.setBands(state.eqBands);
+        updatePlayerPreferences({
+          eqEnabled: true,
+          eqPreset: preset.id,
+          eqBands: state.eqBands,
+        });
+        renderDesktopTopBar();
+        if (onDone) onDone();
+        else renderDesktopSidePanel({ force: true });
+      });
+      presetGrid.appendChild(chip);
+    });
+    if (state.eqPreset === 'custom') {
+      const customTag = document.createElement('span');
+      customTag.className =
+        'px-3 py-1.5 rounded-full text-xs font-bold bg-[#1ed760]/20 text-[#1ed760] border border-[#1ed760]/40';
+      customTag.textContent = 'Custom';
+      presetGrid.appendChild(customTag);
+    }
+    card.appendChild(presetGrid);
+
+    // Live SVG Frequency Curve
+    const curveHost = document.createElement('div');
+    curveHost.appendChild(buildEqCurveSvg(state.eqBands, state.eqEnabled));
+    card.appendChild(curveHost);
+
+    // 5 Band Sliders
+    const slidersWrap = document.createElement('div');
+    slidersWrap.className = 'flex flex-col gap-3 rounded-xl bg-white/[0.04] border border-white/10 p-3.5';
+
+    EQ_BANDS.forEach((band, idx) => {
+      const row = document.createElement('div');
+      row.className = 'flex items-center gap-3';
+
+      const freqLbl = document.createElement('span');
+      freqLbl.className = 'w-14 text-xs font-bold text-[#d4d4d8] tabular-nums shrink-0';
+      freqLbl.textContent = band.label;
+
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.min = '-12';
+      slider.max = '12';
+      slider.step = '0.5';
+      slider.value = String(state.eqBands[idx]);
+      slider.disabled = !state.eqEnabled;
+      slider.className = 'sp-eq-range flex-1 cursor-pointer disabled:opacity-45';
+      slider.setAttribute('aria-label', `Equalizer ${band.label}`);
+      const syncPct = (v) => {
+        const pct = ((Number(v) + 12) / 24) * 100;
+        slider.style.setProperty('--eq-pct', `${pct.toFixed(1)}%`);
+      };
+      syncPct(state.eqBands[idx]);
+
+      const dbVal = document.createElement('span');
+      dbVal.className =
+        'w-14 text-right text-xs font-mono font-bold tabular-nums shrink-0 ' +
+        (state.eqEnabled ? 'text-white' : 'text-[#727272]');
+      const fmtDb = (v) => `${v > 0 ? '+' : ''}${Number(v).toFixed(1)} dB`;
+      dbVal.textContent = fmtDb(state.eqBands[idx]);
+
+      slider.addEventListener('input', () => {
+        const val = Number(slider.value);
+        state.eqPreset = 'custom';
+        state.eqBands[idx] = val;
+        equalizer.ensureConnected();
+        equalizer.setBand(idx, val);
+        syncPct(val);
+        dbVal.textContent = fmtDb(val);
+        curveHost.innerHTML = '';
+        curveHost.appendChild(buildEqCurveSvg(state.eqBands, state.eqEnabled));
+      });
+
+      slider.addEventListener('change', () => {
+        updatePlayerPreferences({
+          eqPreset: state.eqPreset,
+          eqBands: state.eqBands,
+        });
+        renderDesktopTopBar();
+      });
+
+      row.append(freqLbl, slider, dbVal);
+      slidersWrap.appendChild(row);
+    });
+
+    card.appendChild(slidersWrap);
+
+    if (equalizer.getStatus() === 'fallback') {
+      const note = document.createElement('p');
+      note.className = 'text-[11px] text-amber-300/90 leading-relaxed';
+      note.textContent =
+        'Peramban membatasi akses Web Audio pada stream ini; lagu tetap diputar normal melalui pemutar standar.';
+      card.appendChild(note);
+    }
+
+    return card;
+  }
+
+  // =========================================================================
+  // DESKTOP STICKY SIDE PANEL (Putar | Lirik | Antrean | Equalizer)
+  // =========================================================================
+
+  function renderDesktopSidePanel({ force = false } = {}) {
+    if (!state.desktopPanelOpen) {
+      dpRefs = null;
+      dpRenderedKey = null;
+      return;
+    }
+
+    const nextKey = `${state.desktopPanelTab}::${state.currentTrack?.id || 'none'}::${
+      state.lyricsLoading ? 'll' : state.lyricsData?.status || 'none'
+    }::${state.artistLoading ? 'al' : state.artistProfile?.name || 'none'}::${
+      state.queue.length
+    }`;
+
+    if (!force && dpRenderedKey === nextKey) return;
+    const prevScroll = dpRefs?.scrollArea ? dpRefs.scrollArea.scrollTop : 0;
+
+    desktopSidePanel.innerHTML = '';
+    dpRefs = null;
+    dpRenderedKey = nextKey;
+
+    // Segmented Panel Header Tabs
+    const tabBar = document.createElement('div');
+    tabBar.className = 'grid grid-cols-4 gap-1 p-2.5 border-b border-white/10 bg-[#141414]/80 shrink-0';
+    [
+      { id: 'now', label: 'Putar' },
+      { id: 'lyrics', label: 'Lirik' },
+      { id: 'queue', label: 'Antrean' },
+      { id: 'eq', label: 'Equalizer' },
+    ].forEach((tab) => {
+      const active = state.desktopPanelTab === tab.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        'py-1.5 px-2 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ' +
+        (active ? 'bg-[#1ed760] text-[#000000]' : 'text-[#b3b3b3] hover:text-white hover:bg-white/[0.08]');
+      btn.textContent = tab.label;
+      btn.addEventListener('click', () => {
+        state.desktopPanelTab = tab.id;
+        updatePlayerPreferences({ desktopPanelTab: tab.id });
+        renderDesktopSidePanel({ force: true });
+        if (tab.id === 'lyrics') {
+          if (state.lyricsViewTab === 'meaning') ensureSpSongMeaning(false);
+          else if (state.lyricsTranslationEnabled) ensureSpLyricsTranslation();
+        }
+      });
+      tabBar.appendChild(btn);
+    });
+
+    const scrollArea = document.createElement('div');
+    scrollArea.className = 'flex-1 overflow-y-auto sp-scroll p-4 flex flex-col gap-4 max-h-[760px]';
+
+    const track = state.currentTrack;
+
+    if (state.desktopPanelTab === 'eq') {
+      const title = document.createElement('h3');
+      title.className = 'text-base font-extrabold text-white';
+      title.textContent = 'Equalizer Audio 5-Band';
+      scrollArea.append(title, buildEqualizerCard());
+    } else if (state.desktopPanelTab === 'queue') {
+      const head = document.createElement('div');
+      head.className = 'flex items-center justify-between gap-2';
+      const h3 = document.createElement('h3');
+      h3.className = 'text-sm font-extrabold text-white truncate';
+      h3.textContent = `Antrean • ${state.queueContextLabel}`;
+      const count = document.createElement('span');
+      count.className = 'text-xs font-bold text-[#a7a7a7] tabular-nums shrink-0';
+      count.textContent = `${state.queue.length} lagu`;
+      head.append(h3, count);
+      scrollArea.appendChild(head);
+
+      if (state.queue.length === 0) {
+        const emp = document.createElement('p');
+        emp.className = 'text-xs text-[#b3b3b3] py-6 text-center';
+        emp.textContent = 'Pilih lagu dari Home atau Cari untuk mengisi antrean putar.';
+        scrollArea.appendChild(emp);
+      } else {
+        const list = document.createElement('div');
+        list.className = 'flex flex-col gap-0.5';
+        state.queue.forEach((s, idx) => {
+          list.appendChild(
+            buildTrackRow(s, state.queue, idx, state.queueContextLabel, {
+              showAlbum: false,
+              showDuration: true,
+              showDownload: false,
+            })
+          );
+        });
+        scrollArea.appendChild(list);
+      }
+    } else if (state.desktopPanelTab === 'lyrics') {
+      if (!track) {
+        const emp = document.createElement('p');
+        emp.className = 'text-xs text-[#b3b3b3] py-8 text-center';
+        emp.textContent = 'Putar sebuah lagu untuk melihat lirik tersinkronisasi di sini.';
+        scrollArea.appendChild(emp);
+      } else {
+        const head = document.createElement('div');
+        head.className = 'flex items-center justify-between gap-2';
+        const meta = document.createElement('div');
+        meta.className = 'min-w-0';
+        const t = document.createElement('p');
+        t.className = 'text-sm font-extrabold text-white truncate';
+        t.textContent = track.title;
+        const a = document.createElement('p');
+        a.className = 'text-xs text-[#b3b3b3] truncate';
+        a.textContent = track.artist;
+        meta.append(t, a);
+
+        const fullBtn = document.createElement('button');
+        fullBtn.type = 'button';
+        fullBtn.className =
+          'px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-bold text-white shrink-0 cursor-pointer';
+        fullBtn.textContent = 'Layar Penuh';
+        fullBtn.addEventListener('click', () => {
+          state.fullLyricsOpen = true;
+          renderFullLyricsOverlay();
+          if (state.lyricsViewTab === 'meaning') ensureSpSongMeaning(false);
+        });
+        head.append(meta, fullBtn);
+        scrollArea.appendChild(head);
+
+        // Sub-tabs + Translation Pill row
+        const ctrlStrip = document.createElement('div');
+        ctrlStrip.className = 'flex flex-wrap items-center justify-between gap-2';
+
+        const subTabs = document.createElement('div');
+        subTabs.className = 'inline-flex items-center p-0.5 rounded-full bg-white/10';
+        const btnLyr = document.createElement('button');
+        btnLyr.type = 'button';
+        btnLyr.className =
+          'px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer transition ' +
+          (state.lyricsViewTab === 'lyrics' ? 'bg-white text-[#121212]' : 'text-white/75 hover:text-white');
+        btnLyr.textContent = 'Lirik';
+        btnLyr.addEventListener('click', () => {
+          if (state.lyricsViewTab === 'lyrics') return;
+          state.lyricsViewTab = 'lyrics';
+          renderDesktopSidePanel({ force: true });
+        });
+
+        const btnMean = document.createElement('button');
+        btnMean.type = 'button';
+        btnMean.className =
+          'px-3 py-1 rounded-full text-[11px] font-extrabold cursor-pointer transition inline-flex items-center gap-1 ' +
+          (state.lyricsViewTab === 'meaning' ? 'bg-white text-[#121212]' : 'text-white/75 hover:text-white');
+        btnMean.appendChild(createIcon('bookOpen', 12));
+        const bmSpan = document.createElement('span');
+        bmSpan.textContent = 'Makna';
+        btnMean.appendChild(bmSpan);
+        btnMean.addEventListener('click', () => {
+          if (state.lyricsViewTab === 'meaning') return;
+          state.lyricsViewTab = 'meaning';
+          renderDesktopSidePanel({ force: true });
+          ensureSpSongMeaning(false);
+        });
+        subTabs.append(btnLyr, btnMean);
+        ctrlStrip.appendChild(subTabs);
+
+        const dpTranslateSlot = document.createElement('div');
+        dpTranslateSlot.className = 'inline-flex items-center';
+        renderSpTranslationSlot(dpTranslateSlot, true, 'down');
+        ctrlStrip.appendChild(dpTranslateSlot);
+        scrollArea.appendChild(ctrlStrip);
+
+        const lyricEls = [];
+        const dpPlainRows = [];
+        if (state.lyricsViewTab === 'meaning') {
+          const mHost = document.createElement('div');
+          const mKey = `${track.id}::${state.lyricsTranslationLang}`;
+          const activeMeaning =
+            state.lyricsMeaningData?.key === mKey ? state.lyricsMeaningData.meaning : null;
+          renderSongMeaningView({
+            container: mHost,
+            loading: state.lyricsMeaningLoading,
+            error: state.lyricsMeaningError,
+            meaning: activeMeaning,
+            langCode: state.lyricsTranslationLang,
+            syncedLines: state.lyricsData?.lines || [],
+            compact: true,
+            createIcon,
+            onChangeLang: (code) => {
+              state.lyricsTranslationLang = code;
+              saveLyricsPrefs({ translationLang: code });
+              ensureSpSongMeaning(false);
+            },
+            onRetry: () => ensureSpSongMeaning(true),
+            onJumpToTime: (sec) => {
+              state.lyricsViewTab = 'lyrics';
+              if (audio.readyState >= 1) {
+                audio.currentTime = sec;
+                if (audio.paused) audio.play().catch(() => {});
+              }
+              renderDesktopSidePanel({ force: true });
+            },
+          });
+          scrollArea.appendChild(mHost);
+        } else if (state.lyricsLoading) {
+          for (let i = 0; i < 6; i++) {
+            const sk = document.createElement('div');
+            sk.className = 'h-5 rounded bg-white/15 animate-pulse';
+            sk.style.width = `${80 - (i % 3) * 14}%`;
+            scrollArea.appendChild(sk);
+          }
+        } else if (state.lyricsData?.status === 'synced') {
+          const translations = getSpTranslatedLines();
+          const box = document.createElement('div');
+          box.className = 'flex flex-col gap-2.5 pt-1';
+          state.lyricsData.lines.forEach((line, i) => {
+            const lineState = getSpLyricStateAttr(i, state.activeLyricIndex);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.lyricState = lineState;
+            btn.className =
+              'sp-lyric-line text-left text-sm font-extrabold leading-snug cursor-pointer py-1 flex flex-col gap-0.5 ' +
+              (lineState === 'active' ? 'text-[#1ed760]' : '');
+
+            const mainS = document.createElement('span');
+            mainS.textContent = line.text;
+            btn.appendChild(mainS);
+
+            const tr = translations[i];
+            if (tr && tr.trim()) {
+              const subS = document.createElement('span');
+              subS.className =
+                'trove-lyric-sub text-xs font-semibold leading-snug ' +
+                (lineState === 'active' ? 'text-[#1ed760]/95' : 'text-white/55');
+              subS.textContent = tr;
+              btn.appendChild(subS);
+            }
+
+            btn.addEventListener('click', () => {
+              if (audio.readyState >= 1) {
+                audio.currentTime = line.time;
+                if (audio.paused) audio.play().catch(() => {});
+              }
+            });
+            lyricEls.push(btn);
+            box.appendChild(btn);
+          });
+          scrollArea.appendChild(box);
+        } else if (state.lyricsData?.status === 'plain') {
+          const translations = getSpTranslatedLines();
+          const box = document.createElement('div');
+          box.className = 'flex flex-col gap-2.5 pt-1';
+          state.lyricsData.plainLines.forEach((line, i) => {
+            const row = document.createElement('div');
+            row.className = 'flex flex-col gap-0.5';
+            const p = document.createElement('p');
+            p.className = 'text-sm font-bold text-white/85 leading-relaxed';
+            p.textContent = line;
+            row.appendChild(p);
+            const tr = translations[i];
+            if (line.trim() && tr && tr.trim()) {
+              const sub = document.createElement('p');
+              sub.className = 'trove-lyric-sub text-xs font-semibold text-white/55';
+              sub.textContent = tr;
+              row.appendChild(sub);
+            }
+            dpPlainRows.push(row);
+            box.appendChild(row);
+          });
+          scrollArea.appendChild(box);
+        } else {
+          const msg = document.createElement('p');
+          msg.className = 'text-xs text-[#b3b3b3] py-4';
+          msg.textContent =
+            state.lyricsData?.status === 'instrumental'
+              ? 'Lagu ini merupakan trek instrumental tanpa lirik.'
+              : 'Lirik untuk lagu ini belum tersedia di katalog LRCLIB.';
+          scrollArea.appendChild(msg);
+        }
+        dpRefs = { scrollArea, lyricLines: lyricEls, plainRows: dpPlainRows, translateSlot: dpTranslateSlot };
+      }
+    } else {
+      // 'now' tab
+      if (!track) {
+        const emptyBox = document.createElement('div');
+        emptyBox.className = 'flex flex-col items-center text-center gap-3 py-10 px-3';
+        const disc = document.createElement('div');
+        disc.className =
+          'w-20 h-20 rounded-full bg-[#242424] border border-white/10 flex items-center justify-center text-[#1ed760]';
+        disc.appendChild(createIcon('music', 30));
+        const h3 = document.createElement('h3');
+        h3.className = 'text-base font-extrabold text-white';
+        h3.textContent = 'Belum ada lagu diputar';
+        const sub = document.createElement('p');
+        sub.className = 'text-xs text-[#b3b3b3] leading-relaxed';
+        sub.textContent =
+          'Pilih lagu dari Home, Koleksi, atau Cari untuk menikmati sampul HD, mode Vinyl berputar, lirik sinkron, dan Equalizer.';
+        const goEq = document.createElement('button');
+        goEq.type = 'button';
+        goEq.className =
+          'mt-1 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer';
+        goEq.textContent = 'Atur Equalizer';
+        goEq.addEventListener('click', () => {
+          state.desktopPanelTab = 'eq';
+          updatePlayerPreferences({ desktopPanelTab: 'eq' });
+          renderDesktopSidePanel({ force: true });
+        });
+        emptyBox.append(disc, h3, sub, goEq);
+        scrollArea.appendChild(emptyBox);
+      } else {
+        const artworkStage = createArtworkStage({
+          track,
+          coverMode: state.coverMode,
+          isPlaying: state.isPlaying,
+          maxWidthClass: 'max-w-[230px]',
+          compact: true,
+          onChangeMode: (nextMode) => {
+            state.coverMode = nextMode;
+            updatePlayerPreferences({ coverMode: nextMode });
+            syncNowPlayingControlsState();
+          },
+        });
+
+        const metaRow = document.createElement('div');
+        metaRow.className = 'flex items-center justify-between gap-2.5';
+        const titleCol = document.createElement('div');
+        titleCol.className = 'min-w-0 flex-1';
+        const titleEl = document.createElement('h3');
+        titleEl.className = 'text-base font-extrabold text-white truncate';
+        titleEl.textContent = track.title;
+        const artBtn = document.createElement('button');
+        artBtn.type = 'button';
+        artBtn.className =
+          'text-xs font-medium text-[#b3b3b3] hover:text-white hover:underline truncate block max-w-full cursor-pointer text-left';
+        artBtn.textContent = track.artist;
+        artBtn.addEventListener('click', () => openArtistModal(track.artist, track.thumbnail));
+        titleCol.append(titleEl, artBtn);
+
+        const likeSlot = document.createElement('div');
+        likeSlot.className = 'shrink-0';
+        metaRow.append(titleCol, likeSlot);
+
+        // Seek bar
+        const seekWrap = document.createElement('div');
+        seekWrap.className = 'flex flex-col gap-1';
+        const seekSlider = document.createElement('input');
+        seekSlider.type = 'range';
+        seekSlider.min = '0';
+        seekSlider.max = String(state.duration > 0 ? state.duration : 100);
+        seekSlider.step = '0.5';
+        seekSlider.value = String(state.currentTime || 0);
+        seekSlider.className = 'sp-range w-full cursor-pointer';
+        seekSlider.setAttribute('aria-label', 'Posisi pemutaran lagu desktop');
+
+        const timesRow = document.createElement('div');
+        timesRow.className = 'flex items-center justify-between text-[11px] font-mono text-white/70 tabular-nums';
+        const timeCurr = document.createElement('span');
+        timeCurr.textContent = formatDuration(state.currentTime);
+        const timeTotal = document.createElement('span');
+        timeTotal.textContent = formatDuration(state.duration || track.duration);
+        timesRow.append(timeCurr, timeTotal);
+
+        seekSlider.addEventListener('pointerdown', () => {
+          state.isSeeking = true;
+        });
+        seekSlider.addEventListener('input', () => {
+          state.isSeeking = true;
+          const val = Number(seekSlider.value);
+          const dur = Number(seekSlider.max) || 100;
+          timeCurr.textContent = formatDuration(val);
+          seekSlider.style.setProperty('--range-pct', `${((val / dur) * 100).toFixed(2)}%`);
+        });
+        const commitDpSeek = () => {
+          if (!state.isSeeking) return;
+          state.isSeeking = false;
+          const val = Number(seekSlider.value);
+          if (Number.isFinite(val) && audio.readyState >= 1) {
+            audio.currentTime = val;
+          }
+        };
+        seekSlider.addEventListener('change', commitDpSeek);
+        seekSlider.addEventListener('pointerup', commitDpSeek);
+        seekWrap.append(seekSlider, timesRow);
+
+        // Transport Controls
+        const ctrlRow = document.createElement('div');
+        ctrlRow.className = 'flex items-center justify-between px-2';
+
+        const shuffleBtn = document.createElement('button');
+        shuffleBtn.type = 'button';
+        shuffleBtn.setAttribute('aria-label', 'Acak antrean');
+        shuffleBtn.appendChild(createIcon('shuffle', 16));
+        shuffleBtn.addEventListener('click', () => {
+          state.shuffle = !state.shuffle;
+          showToast(state.shuffle ? 'Mode acak aktif.' : 'Mode acak dimatikan.');
+          syncNowPlayingControlsState();
+        });
+
+        const prevBtn = document.createElement('button');
+        prevBtn.type = 'button';
+        prevBtn.className =
+          'w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/10 cursor-pointer';
+        prevBtn.setAttribute('aria-label', 'Lagu sebelumnya');
+        prevBtn.appendChild(createIcon('skipBack', 20));
+        prevBtn.addEventListener('click', playPrevTrack);
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className =
+          'w-11 h-11 rounded-full bg-white text-[#121212] flex items-center justify-center shadow-lg cursor-pointer hover:scale-105 transition-transform';
+        playBtn.addEventListener('click', async () => {
+          equalizer.ensureConnected();
+          if (audio.paused) {
+            await audio.play().catch(() => showToast('Lagu tidak dapat diputar.', 'error'));
+          } else {
+            audio.pause();
+          }
+        });
+
+        const nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.className =
+          'w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/10 cursor-pointer';
+        nextBtn.setAttribute('aria-label', 'Putar Berikutnya');
+        nextBtn.appendChild(createIcon('skipForward', 20));
+        nextBtn.addEventListener('click', () => playNextTrack({ fromAutoEnd: false }));
+
+        const repeatBtn = document.createElement('button');
+        repeatBtn.type = 'button';
+        repeatBtn.setAttribute('aria-label', 'Mode ulangi');
+        repeatBtn.addEventListener('click', () => {
+          state.repeat = state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off';
+          syncNowPlayingControlsState();
+        });
+
+        ctrlRow.append(shuffleBtn, prevBtn, playBtn, nextBtn, repeatBtn);
+
+        // Quick action row (Expand Full Sheet, Download, Open Artist)
+        const quickActs = document.createElement('div');
+        quickActs.className = 'flex items-center justify-between gap-2 pt-1';
+        const dlBtn = document.createElement('button');
+        dlBtn.type = 'button';
+        dlBtn.className =
+          'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer';
+        dlBtn.appendChild(createIcon('download', 14));
+        const dTxt = document.createElement('span');
+        dTxt.textContent = 'Download';
+        dlBtn.appendChild(dTxt);
+        dlBtn.addEventListener('click', () =>
+          triggerDownload(track, state.queue, state.currentIndex)
+        );
+
+        const expandSheetBtn = document.createElement('button');
+        expandSheetBtn.type = 'button';
+        expandSheetBtn.className =
+          'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer';
+        expandSheetBtn.textContent = 'Tampilan Penuh';
+        expandSheetBtn.addEventListener('click', () => {
+          state.nowPlayingOpen = true;
+          renderOverlays();
+        });
+        quickActs.append(dlBtn, expandSheetBtn);
+
+        // Compact Artist Info Card inside Desktop Side Panel
+        const artistSummary = document.createElement('div');
+        artistSummary.className = 'rounded-xl bg-[#202020] border border-white/10 p-3.5 flex flex-col gap-2';
+        const asHead = document.createElement('div');
+        asHead.className = 'flex items-center justify-between gap-2';
+        const asLbl = document.createElement('span');
+        asLbl.className = 'text-xs font-extrabold text-white';
+        asLbl.textContent = 'Tentang artis';
+        const asMore = document.createElement('button');
+        asMore.type = 'button';
+        asMore.className = 'text-[11px] font-bold text-[#1ed760] hover:underline cursor-pointer';
+        asMore.textContent = 'Detail artis';
+        asMore.addEventListener('click', () => openArtistModal(track.artist, track.thumbnail));
+        asHead.append(asLbl, asMore);
+        artistSummary.appendChild(asHead);
+
+        const prof = state.artistProfile;
+        if (state.artistLoading) {
+          const sk = document.createElement('div');
+          sk.className = 'h-12 rounded-lg sp-skeleton';
+          artistSummary.appendChild(sk);
+        } else {
+          const nameP = document.createElement('p');
+          nameP.className = 'text-sm font-bold text-white';
+          nameP.textContent = prof?.name || getPrimaryArtistName(track.artist);
+          artistSummary.appendChild(nameP);
+          if (prof?.extract) {
+            const ext = document.createElement('p');
+            ext.className = 'text-xs text-[#b3b3b3] line-clamp-3 leading-relaxed';
+            ext.textContent = prof.extract;
+            artistSummary.appendChild(ext);
+          }
+        }
+
+        dpRefs = {
+          scrollArea,
+          artworkStage,
+          playBtn,
+          likeSlot,
+          shuffleBtn,
+          repeatBtn,
+          seekSlider,
+          timeCurr,
+          timeTotal,
+        };
+
+        scrollArea.append(
+          artworkStage.root,
+          metaRow,
+          seekWrap,
+          ctrlRow,
+          quickActs,
+          artistSummary
+        );
+      }
+    }
+
+    desktopSidePanel.append(tabBar, scrollArea);
+    if (prevScroll > 0) {
+      scrollArea.scrollTop = prevScroll;
+    }
+    syncNowPlayingControlsState();
+    syncProgressEverywhere();
+    if (state.desktopPanelTab === 'lyrics') {
+      updateLiveLyricsHighlight();
+    }
+  }
+
+  // FULL-SCREEN LYRICS OVERLAY (Matching Reference Screenshot + Translation + Makna Lagu)
   function renderFullLyricsOverlay() {
     document.getElementById('trove-sp-full-lyrics')?.remove();
     fullLyricsRefs = null;
@@ -2638,20 +4413,23 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
 
     const track = state.currentTrack;
     const res = state.lyricsData;
+    const translations = getSpTranslatedLines();
 
     const backdrop = document.createElement('div');
     backdrop.id = 'trove-sp-full-lyrics';
     backdrop.className =
-      'fixed inset-0 z-[60] text-white flex flex-col sp-sheet-enter';
+      'fixed inset-0 z-[60] text-white flex flex-col sp-sheet-enter overflow-hidden';
     backdrop.style.background = `linear-gradient(180deg, ${state.palette.top} 0%, ${state.palette.mid} 100%)`;
 
+    // Header matching screenshot: Chevron down left, centered Title/Artist, ⋮ menu right
     const header = document.createElement('div');
     header.className =
-      'max-w-2xl w-full mx-auto px-5 py-4 flex items-center justify-between gap-3 shrink-0';
+      'max-w-2xl w-full mx-auto px-4 sm:px-6 pt-4 pb-2 flex items-center justify-between gap-2 shrink-0';
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className =
-      'w-10 h-10 rounded-full bg-black/25 hover:bg-black/40 flex items-center justify-center cursor-pointer';
+      'w-11 h-11 rounded-full hover:bg-black/25 flex items-center justify-center cursor-pointer shrink-0';
     closeBtn.setAttribute('aria-label', 'Tutup lirik layar penuh');
     closeBtn.appendChild(createIcon('chevronDown', 22));
     closeBtn.addEventListener('click', () => {
@@ -2660,40 +4438,211 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     });
 
     const headTitle = document.createElement('div');
-    headTitle.className = 'text-center min-w-0 flex-1';
+    headTitle.className = 'text-center min-w-0 flex-1 px-2';
     const t = document.createElement('p');
-    t.className = 'text-sm font-extrabold truncate';
+    t.className = 'text-sm sm:text-[15px] font-extrabold truncate';
     t.textContent = track.title;
     const a = document.createElement('p');
     a.className = 'text-xs text-white/75 truncate';
     a.textContent = track.artist;
     headTitle.append(t, a);
 
-    const spacer = document.createElement('div');
-    spacer.className = 'w-10';
-    header.append(closeBtn, headTitle, spacer);
+    const moreWrap = document.createElement('div');
+    moreWrap.className = 'relative shrink-0';
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className =
+      'w-11 h-11 rounded-full hover:bg-black/25 flex items-center justify-center cursor-pointer';
+    moreBtn.setAttribute('aria-label', 'Opsi lirik');
+    moreBtn.appendChild(createIcon('moreVertical', 20));
+
+    const moreMenu = document.createElement('div');
+    moreMenu.className =
+      'hidden absolute right-0 top-full mt-1.5 z-[75] w-48 rounded-2xl bg-[#181818]/95 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 text-white';
+
+    const npOpt = document.createElement('button');
+    npOpt.type = 'button';
+    npOpt.className =
+      'w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-white/10 cursor-pointer';
+    npOpt.textContent = 'Buka Pemutar Lagu';
+    npOpt.addEventListener('click', () => {
+      moreMenu.classList.add('hidden');
+      state.fullLyricsOpen = false;
+      state.nowPlayingOpen = true;
+      renderFullLyricsOverlay();
+      renderOverlays();
+    });
+
+    const dlOpt = document.createElement('button');
+    dlOpt.type = 'button';
+    dlOpt.className =
+      'w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold hover:bg-white/10 cursor-pointer';
+    dlOpt.textContent = 'Download Lagu';
+    dlOpt.addEventListener('click', () => {
+      moreMenu.classList.add('hidden');
+      triggerDownload(track, state.queue, state.currentIndex);
+    });
+
+    moreMenu.append(npOpt, dlOpt);
+    let outsideMore = null;
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const hidden = moreMenu.classList.contains('hidden');
+      if (!hidden) {
+        moreMenu.classList.add('hidden');
+        if (outsideMore) document.removeEventListener('pointerdown', outsideMore);
+        return;
+      }
+      moreMenu.classList.remove('hidden');
+      outsideMore = (ev) => {
+        if (!moreWrap.contains(ev.target)) {
+          moreMenu.classList.add('hidden');
+          document.removeEventListener('pointerdown', outsideMore);
+          outsideMore = null;
+        }
+      };
+      setTimeout(() => document.addEventListener('pointerdown', outsideMore), 0);
+    });
+    moreWrap.append(moreBtn, moreMenu);
+
+    header.append(closeBtn, headTitle, moreWrap);
+
+    // Segmented Mode Switch: Lirik | Makna Lagu
+    const modeBar = document.createElement('div');
+    modeBar.className = 'px-4 pb-2 flex items-center justify-center shrink-0';
+    const segWrap = document.createElement('div');
+    segWrap.className =
+      'inline-flex items-center p-1 rounded-full bg-black/25 border border-white/10';
+
+    const tabLyricsBtn = document.createElement('button');
+    tabLyricsBtn.type = 'button';
+    tabLyricsBtn.className =
+      'px-4 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-all ' +
+      (state.lyricsViewTab === 'lyrics' ? 'bg-white text-[#121212] shadow' : 'text-white/75 hover:text-white');
+    tabLyricsBtn.textContent = 'Lirik';
+    tabLyricsBtn.addEventListener('click', () => {
+      if (state.lyricsViewTab === 'lyrics') return;
+      state.lyricsViewTab = 'lyrics';
+      renderFullLyricsOverlay();
+    });
+
+    const tabMeaningBtn = document.createElement('button');
+    tabMeaningBtn.type = 'button';
+    tabMeaningBtn.className =
+      'px-4 py-1.5 rounded-full text-xs font-extrabold cursor-pointer transition-all inline-flex items-center gap-1.5 ' +
+      (state.lyricsViewTab === 'meaning' ? 'bg-white text-[#121212] shadow' : 'text-white/75 hover:text-white');
+    tabMeaningBtn.appendChild(createIcon('bookOpen', 13));
+    const bmTxt = document.createElement('span');
+    bmTxt.textContent = 'Makna Lagu';
+    tabMeaningBtn.appendChild(bmTxt);
+    tabMeaningBtn.addEventListener('click', () => {
+      if (state.lyricsViewTab === 'meaning') return;
+      state.lyricsViewTab = 'meaning';
+      renderFullLyricsOverlay();
+      ensureSpSongMeaning(false);
+    });
+
+    segWrap.append(tabLyricsBtn, tabMeaningBtn);
+    modeBar.appendChild(segWrap);
 
     const scrollArea = document.createElement('div');
-    scrollArea.className = 'flex-1 overflow-y-auto px-6 py-4';
+    scrollArea.className = 'flex-1 overflow-y-auto px-5 sm:px-8 py-4 relative';
     const inner = document.createElement('div');
-    inner.className = 'max-w-2xl mx-auto flex flex-col gap-3 pb-24';
+    inner.className = 'max-w-2xl mx-auto flex flex-col gap-3 pb-16';
+
+    const followBtn = document.createElement('button');
+    followBtn.type = 'button';
+    followBtn.className =
+      'hidden fixed bottom-44 left-1/2 -translate-x-1/2 z-[65] px-4 py-2 rounded-full bg-white text-[#121212] text-xs font-extrabold shadow-xl cursor-pointer transition';
+    followBtn.textContent = 'Ikuti Lirik';
+    followBtn.addEventListener('click', () => {
+      state.fullLyricsUserScrolling = false;
+      followBtn.classList.add('hidden');
+      const targetEl = fullLyricsRefs?.lineEls?.[state.activeLyricIndex];
+      if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    const pauseAutoScroll = () => {
+      if (state.lyricsViewTab !== 'lyrics' || res?.status !== 'synced') return;
+      state.fullLyricsUserScrolling = true;
+      followBtn.classList.remove('hidden');
+      if (fullLyricsScrollTimer) clearTimeout(fullLyricsScrollTimer);
+      fullLyricsScrollTimer = setTimeout(() => {
+        state.fullLyricsUserScrolling = false;
+        followBtn.classList.add('hidden');
+      }, 6000);
+    };
+    scrollArea.addEventListener('wheel', pauseAutoScroll, { passive: true });
+    scrollArea.addEventListener('touchmove', pauseAutoScroll, { passive: true });
 
     const lineEls = [];
-    if (state.lyricsLoading) {
-      for (let i = 0; i < 6; i++) {
+    const plainRows = [];
+    if (state.lyricsViewTab === 'meaning') {
+      const mKey = `${track.id}::${state.lyricsTranslationLang}`;
+      const activeMeaning =
+        state.lyricsMeaningData?.key === mKey ? state.lyricsMeaningData.meaning : null;
+      renderSongMeaningView({
+        container: inner,
+        loading: state.lyricsMeaningLoading,
+        error: state.lyricsMeaningError,
+        meaning: activeMeaning,
+        langCode: state.lyricsTranslationLang,
+        syncedLines: res?.lines || [],
+        createIcon,
+        onChangeLang: (code) => {
+          state.lyricsTranslationLang = code;
+          saveLyricsPrefs({ translationLang: code });
+          ensureSpSongMeaning(false);
+        },
+        onRetry: () => ensureSpSongMeaning(true),
+        onJumpToTime: (sec) => {
+          state.lyricsViewTab = 'lyrics';
+          state.fullLyricsUserScrolling = false;
+          if (audio.readyState >= 1) {
+            audio.currentTime = sec;
+            if (audio.paused) audio.play().catch(() => {});
+          }
+          renderFullLyricsOverlay();
+        },
+      });
+    } else if (state.lyricsLoading) {
+      for (let i = 0; i < 7; i++) {
         const sk = document.createElement('div');
         sk.className = 'h-7 rounded-lg bg-white/15 animate-pulse';
         sk.style.width = `${75 - (i % 3) * 14}%`;
         inner.appendChild(sk);
       }
     } else if (res?.status === 'synced') {
-      res.lines.forEach((line) => {
+      res.lines.forEach((line, i) => {
+        const lineState = getSpLyricStateAttr(i, state.activeLyricIndex);
         const btn = document.createElement('button');
         btn.type = 'button';
+        btn.dataset.lyricState = lineState;
         btn.className =
-          'sp-lyric-line text-left text-xl sm:text-2xl font-extrabold text-white/70 hover:text-white leading-relaxed cursor-pointer py-1';
-        btn.textContent = line.text;
+          'sp-lyric-line text-left w-full py-2 px-1 rounded-xl font-extrabold leading-snug cursor-pointer flex flex-col gap-1';
+
+        const mainSpan = document.createElement('span');
+        mainSpan.className = 'text-[21px] sm:text-2xl leading-[1.25]';
+        mainSpan.textContent = line.text;
+        btn.appendChild(mainSpan);
+
+        const tr = translations[i];
+        if (tr && tr.trim()) {
+          const subSpan = document.createElement('span');
+          subSpan.className =
+            'trove-lyric-sub text-sm sm:text-base font-semibold leading-snug ' +
+            (lineState === 'active'
+              ? 'text-white/95'
+              : lineState === 'next'
+                ? 'text-white/75'
+                : 'text-white/55');
+          subSpan.textContent = tr;
+          btn.appendChild(subSpan);
+        }
+
         btn.addEventListener('click', () => {
+          state.fullLyricsUserScrolling = false;
+          followBtn.classList.add('hidden');
           if (audio.readyState >= 1) {
             audio.currentTime = line.time;
             if (audio.paused) audio.play().catch(() => {});
@@ -2703,42 +4652,134 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
         inner.appendChild(btn);
       });
     } else if (res?.status === 'plain') {
-      res.plainLines.forEach((line) => {
+      res.plainLines.forEach((line, i) => {
+        const row = document.createElement('div');
+        row.className = 'py-1.5 px-1 flex flex-col gap-0.5';
         const p = document.createElement('p');
-        p.className = 'text-xl sm:text-2xl font-extrabold text-white/90 leading-relaxed py-1';
+        p.className = 'text-[21px] sm:text-2xl font-extrabold text-white/90 leading-snug';
         p.textContent = line;
-        inner.appendChild(p);
+        row.appendChild(p);
+        const tr = translations[i];
+        if (line.trim() && tr && tr.trim()) {
+          const sub = document.createElement('p');
+          sub.className = 'trove-lyric-sub text-sm sm:text-base font-semibold text-white/60';
+          sub.textContent = tr;
+          row.appendChild(sub);
+        }
+        plainRows.push(row);
+        inner.appendChild(row);
       });
     } else if (res?.status === 'instrumental') {
       const p = document.createElement('p');
-      p.className = 'text-lg font-bold text-white/80 py-4';
+      p.className = 'text-lg font-bold text-white/80 py-8 text-center';
       p.textContent = 'Trek instrumental tanpa lirik.';
       inner.appendChild(p);
     } else {
+      const box = document.createElement('div');
+      box.className = 'py-12 text-center flex flex-col items-center gap-3';
       const p = document.createElement('p');
-      p.className = 'text-lg font-bold text-white/80 py-4';
+      p.className = 'text-base sm:text-lg font-bold text-white/80';
       p.textContent = 'Lirik untuk lagu ini belum tersedia di katalog LRCLIB.';
-      inner.appendChild(p);
+      const mBtn = document.createElement('button');
+      mBtn.type = 'button';
+      mBtn.className =
+        'px-5 py-2.5 rounded-full bg-white text-[#121212] text-xs font-extrabold cursor-pointer';
+      mBtn.textContent = 'Lihat Makna Lagu';
+      mBtn.addEventListener('click', () => {
+        state.lyricsViewTab = 'meaning';
+        renderFullLyricsOverlay();
+        ensureSpSongMeaning(false);
+      });
+      box.append(p, mBtn);
+      inner.appendChild(box);
     }
-
-    const creditNote = document.createElement('p');
-    creditNote.className = 'text-xs text-white/55 pt-6';
-    creditNote.textContent = 'Sumber lirik: LRCLIB';
-    inner.appendChild(creditNote);
 
     scrollArea.appendChild(inner);
 
-    // Compact bottom play/pause bar inside Full Lyrics
+    // Bottom Deck matching Screenshot: Translation pill + Seek Bar + Circular Play/Pause + Share
     const foot = document.createElement('div');
     foot.className =
-      'max-w-2xl w-full mx-auto px-6 py-4 flex items-center justify-center shrink-0';
+      'max-w-2xl w-full mx-auto px-5 sm:px-6 pt-2 pb-5 flex flex-col gap-3 shrink-0 bg-gradient-to-t from-black/45 via-black/20 to-transparent';
+
+    const topActRow = document.createElement('div');
+    topActRow.className = 'flex items-center justify-between gap-3 min-h-[40px]';
+    const flTranslateSlot = document.createElement('div');
+    flTranslateSlot.className = 'inline-flex items-center';
+    renderSpTranslationSlot(flTranslateSlot, false, 'up');
+    topActRow.appendChild(flTranslateSlot);
+
+    const creditNote = document.createElement('span');
+    creditNote.className = 'text-[11px] font-semibold text-white/50 truncate';
+    creditNote.textContent =
+      state.lyricsViewTab === 'meaning' ? 'Makna Lagu' : 'Sumber lirik: LRCLIB';
+    topActRow.appendChild(creditNote);
+
+    const seekWrap = document.createElement('div');
+    seekWrap.className = 'flex flex-col gap-1';
+    const seekSlider = document.createElement('input');
+    seekSlider.type = 'range';
+    seekSlider.min = '0';
+    seekSlider.max = String(state.duration > 0 ? state.duration : 100);
+    seekSlider.step = '0.5';
+    seekSlider.value = String(state.currentTime || 0);
+    seekSlider.className = 'sp-range w-full cursor-pointer';
+    seekSlider.setAttribute('aria-label', 'Posisi pemutaran lagu');
+
+    const timesRow = document.createElement('div');
+    timesRow.className =
+      'flex items-center justify-between text-[11px] font-mono text-white/75 tabular-nums';
+    const timeCurr = document.createElement('span');
+    timeCurr.textContent = formatLyricClock(state.currentTime);
+    const timeTotal = document.createElement('span');
+    timeTotal.textContent = formatLyricClock(state.duration || track.duration);
+    timesRow.append(timeCurr, timeTotal);
+
+    seekSlider.addEventListener('pointerdown', () => {
+      state.isSeeking = true;
+    });
+    seekSlider.addEventListener('input', () => {
+      state.isSeeking = true;
+      const val = Number(seekSlider.value);
+      const dur = Number(seekSlider.max) || 100;
+      timeCurr.textContent = formatLyricClock(val);
+      seekSlider.style.setProperty('--range-pct', `${((val / dur) * 100).toFixed(2)}%`);
+    });
+    const commitFlSeek = () => {
+      if (!state.isSeeking) return;
+      state.isSeeking = false;
+      const val = Number(seekSlider.value);
+      if (Number.isFinite(val) && audio.readyState >= 1) {
+        audio.currentTime = val;
+      }
+    };
+    seekSlider.addEventListener('change', commitFlSeek);
+    seekSlider.addEventListener('pointerup', commitFlSeek);
+    seekWrap.append(seekSlider, timesRow);
+
+    const transportRow = document.createElement('div');
+    transportRow.className = 'grid grid-cols-3 items-center pt-1';
+
+    const leftCtrls = document.createElement('div');
+    leftCtrls.className = 'flex items-center justify-start';
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className =
+      'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer text-white/85';
+    prevBtn.setAttribute('aria-label', 'Lagu sebelumnya');
+    prevBtn.appendChild(createIcon('skipBack', 20));
+    prevBtn.addEventListener('click', playPrevTrack);
+    leftCtrls.appendChild(prevBtn);
+
+    const centerCtrls = document.createElement('div');
+    centerCtrls.className = 'flex items-center justify-center';
     const ppBtn = document.createElement('button');
     ppBtn.type = 'button';
     ppBtn.className =
-      'w-14 h-14 rounded-full bg-white text-[#121212] flex items-center justify-center shadow-xl cursor-pointer hover:scale-105 transition-transform';
+      'w-14 h-14 rounded-full bg-white text-[#121212] flex items-center justify-center shadow-xl cursor-pointer hover:scale-105 active:scale-95 transition-transform';
     ppBtn.setAttribute('aria-label', state.isPlaying ? 'Jeda lagu' : 'Putar lagu');
     ppBtn.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 24));
     ppBtn.addEventListener('click', async () => {
+      equalizer.ensureConnected();
       if (audio.paused) {
         await audio.play().catch(() => {});
       } else {
@@ -2747,12 +4788,52 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
       ppBtn.innerHTML = '';
       ppBtn.appendChild(createIcon(state.isPlaying ? 'pause' : 'play', 24));
     });
-    foot.appendChild(ppBtn);
+    centerCtrls.appendChild(ppBtn);
 
-    backdrop.append(header, scrollArea, foot);
+    const rightCtrls = document.createElement('div');
+    rightCtrls.className = 'flex items-center justify-end gap-1';
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className =
+      'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer text-white/85';
+    nextBtn.setAttribute('aria-label', 'Lagu berikutnya');
+    nextBtn.appendChild(createIcon('skipForward', 20));
+    nextBtn.addEventListener('click', () => playNextTrack({ fromAutoEnd: false }));
+
+    const shareBtn = document.createElement('button');
+    shareBtn.type = 'button';
+    shareBtn.className =
+      'w-11 h-11 rounded-full hover:bg-white/10 inline-flex items-center justify-center cursor-pointer text-white/85';
+    shareBtn.setAttribute('aria-label', 'Bagikan lagu');
+    shareBtn.appendChild(createIcon('share', 19));
+    shareBtn.addEventListener('click', async () => {
+      const text = `${track.title} — ${track.artist}`;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Info lagu disalin ke clipboard.');
+      } catch {
+        showToast(text);
+      }
+    });
+    rightCtrls.append(nextBtn, shareBtn);
+
+    transportRow.append(leftCtrls, centerCtrls, rightCtrls);
+    foot.append(topActRow, seekWrap, transportRow);
+
+    backdrop.append(header, modeBar, scrollArea, followBtn, foot);
     document.body.appendChild(backdrop);
 
-    fullLyricsRefs = { backdrop, lineEls, ppBtn };
+    fullLyricsRefs = {
+      backdrop,
+      lineEls,
+      plainRows,
+      translateSlot: flTranslateSlot,
+      ppBtn,
+      seekSlider,
+      timeCurr,
+      timeTotal,
+    };
+    syncProgressEverywhere();
     updateLiveLyricsHighlight();
   }
 
@@ -3092,6 +5173,56 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
       nodes.push(backdrop);
     }
 
+    // 4B. Equalizer Modal Sheet (for Mobile & Quick Access)
+    if (state.activeModal === 'eq') {
+      const backdrop = document.createElement('div');
+      backdrop.className =
+        'fixed inset-0 z-[57] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4';
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) {
+          state.activeModal = null;
+          renderOverlays();
+        }
+      });
+
+      const sheet = document.createElement('div');
+      sheet.className =
+        'w-full max-w-md max-h-[88vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#181818] text-white border border-white/10 p-5 flex flex-col gap-4 sp-sheet-enter';
+
+      const head = document.createElement('div');
+      head.className = 'flex items-center justify-between gap-2';
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'flex items-center gap-2';
+      titleWrap.appendChild(createIcon('sliders', 18, 'text-[#1ed760]'));
+      const h3 = document.createElement('h3');
+      h3.className = 'text-base font-extrabold';
+      h3.textContent = 'Equalizer Audio 5-Band';
+      titleWrap.appendChild(h3);
+
+      const xBtn = document.createElement('button');
+      xBtn.type = 'button';
+      xBtn.className = 'p-1.5 rounded-full hover:bg-white/10 cursor-pointer';
+      xBtn.setAttribute('aria-label', 'Tutup Equalizer');
+      xBtn.appendChild(createIcon('x', 18));
+      xBtn.addEventListener('click', () => {
+        state.activeModal = null;
+        renderOverlays();
+      });
+      head.append(titleWrap, xBtn);
+
+      sheet.append(
+        head,
+        buildEqualizerCard({
+          onDone: () => {
+            renderOverlays();
+            renderMainView();
+          },
+        })
+      );
+      backdrop.appendChild(sheet);
+      nodes.push(backdrop);
+    }
+
     // 5. Track Options Action Sheet (⋮)
     if (state.trackMenuSong) {
       const { song, list, index } = state.trackMenuSong;
@@ -3210,6 +5341,7 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   miniPlayBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
     if (!state.currentTrack) return;
+    equalizer.ensureConnected();
     if (audio.paused) {
       try {
         await audio.play();
@@ -3238,6 +5370,9 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     syncMiniPlayer();
     syncNowPlayingControlsState();
     renderMainView();
+    if (state.desktopPanelOpen && state.desktopPanelTab === 'queue') {
+      renderDesktopSidePanel({ force: true });
+    }
   });
 
   audio.addEventListener('pause', () => {
@@ -3246,6 +5381,9 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     syncMiniPlayer();
     syncNowPlayingControlsState();
     renderMainView();
+    if (state.desktopPanelOpen && state.desktopPanelTab === 'queue') {
+      renderDesktopSidePanel({ force: true });
+    }
   });
 
   audio.addEventListener('timeupdate', () => {
@@ -3277,6 +5415,11 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     showToast('Lagu tidak dapat diputar. Coba lagu lain.', 'error');
   });
 
+  const handleResize = () => {
+    if (!isDisposed) syncFooterAndToastSpacing();
+  };
+  window.addEventListener('resize', handleResize);
+
   // Escape key closes top-most sheet/modal cleanly
   const handleKeyDown = (e) => {
     if (e.key !== 'Escape') return;
@@ -3302,9 +5445,15 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
   // Full cleanup when navigating away from Music Search & Player
   const handleRouteChange = () => {
     isDisposed = true;
-    [searchAbort, detailAbort, lyricsAbort, artistAbort, modalArtistAbort].forEach((c) => {
+    if (glowRafId) {
+      cancelAnimationFrame(glowRafId);
+      glowRafId = null;
+    }
+    [searchAbort, detailAbort, lyricsAbort, translateAbort, meaningAbort, artistAbort, modalArtistAbort].forEach((c) => {
       if (c) c.abort();
     });
+    if (fullLyricsScrollTimer) clearTimeout(fullLyricsScrollTimer);
+    equalizer.dispose();
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
@@ -3315,14 +5464,17 @@ export function renderMusicSearchPlayerTool({ initialParams = {}, showToast }) {
     if (footerEl) footerEl.style.paddingBottom = '';
     const toastEl = document.getElementById('trove-toast');
     if (toastEl) toastEl.style.bottom = '';
+    window.removeEventListener('resize', handleResize);
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('trove:route-change', handleRouteChange);
   };
   window.addEventListener('trove:route-change', handleRouteChange);
 
   // Initial render
+  syncDesktopShellLayout();
   renderNavBar();
   renderMainView();
+  renderDesktopSidePanel({ force: true });
   syncFooterAndToastSpacing();
   ensureHomeMixesLoaded();
 

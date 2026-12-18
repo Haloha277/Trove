@@ -1,108 +1,33 @@
 import { createIcon } from '../icons.js';
 import { sanitizeHttpUrl } from '../api.js';
 import { createInfoErrorBox, createSourceBar } from '../info/shared.js';
+import { createAnimeVideoPlayer } from './video-player.js';
 
-export const WAJIK_ANIME_API_BASE = 'https://wajik-anime-api-weld.vercel.app';
-const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
-const IFRAME_LOAD_TIMEOUT_MS = 8500;
 const EPISODES_PER_PAGE = 50;
-const ERROR_MESSAGE_DEFAULT = 'Gagal memuat data dari server anime. Coba lagi.';
+const ERROR_MESSAGE_DEFAULT = 'Gagal memuat data anime dari server. Silakan coba lagi.';
 
 const QUICK_SEARCH_EXAMPLES = [
-  'Black Clover',
-  'Naruto',
   'Frieren',
   'One Piece',
   'Solo Leveling',
+  'Black Clover',
+  'Naruto',
 ];
 
-function extractSlugFromHref(href) {
-  if (typeof href !== 'string' || !href.trim()) return '';
-  try {
-    const u = new URL(href);
-    const parts = u.pathname.split('/').filter(Boolean);
-    return parts[parts.length - 1] || '';
-  } catch {
-    const cleaned = href.replace(/\/+$/, '');
-    const parts = cleaned.split('/').filter(Boolean);
-    return parts[parts.length - 1] || '';
-  }
-}
-
-function isHlsStreamUrl(url) {
-  return typeof url === 'string' && /\.m3u8(\?|$|#)/i.test(url);
-}
-
-function isDirectVideoUrl(url) {
-  return typeof url === 'string' && /\.(mp4|webm|ogg|m4v)(\?|$|#)/i.test(url);
-}
-
-function cleanStatusLabel(status) {
-  if (typeof status !== 'string') return '';
-  return status.replace(/^Status\s*:\s*/i, '').trim();
-}
-
-function cleanScoreLabel(score) {
-  if (typeof score !== 'string') return '';
-  return score.replace(/^Rating\s*:\s*/i, '').trim();
-}
-
-function ensureHlsJs() {
-  if (typeof window !== 'undefined' && typeof window.Hls === 'function') {
-    return Promise.resolve(window.Hls);
-  }
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${HLS_CDN}"]`);
-    if (existing) {
-      const done = () => {
-        if (typeof window.Hls === 'function') resolve(window.Hls);
-      };
-      existing.addEventListener('load', done, { once: true });
-      existing.addEventListener(
-        'error',
-        () => {
-          existing.remove();
-          reject(new Error('Gagal memuat hls.js dari CDN.'));
-        },
-        { once: true }
-      );
-      setTimeout(() => {
-        if (typeof window.Hls === 'function') resolve(window.Hls);
-        else reject(new Error('hls.js timeout.'));
-      }, 5000);
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = HLS_CDN;
-    script.async = true;
-    script.onload = () => {
-      if (typeof window.Hls === 'function') resolve(window.Hls);
-      else reject(new Error('hls.js gagal diinisialisasi.'));
-    };
-    script.onerror = () => {
-      script.remove();
-      reject(new Error('Gagal mengunduh hls.js dari CDN.'));
-    };
-    document.head.appendChild(script);
-  });
-}
-
-async function fetchWajikJson(path) {
+async function fetchBackendJson(url, options = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
-  const url = `${WAJIK_ANIME_API_BASE}${path}`;
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs || 18000);
   try {
     const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      cache: options.noStore ? 'no-store' : 'default',
       signal: controller.signal,
     });
     const json = await res.json().catch(() => null);
-    if (!res.ok || !json || (json.statusCode && json.statusCode >= 400)) {
-      const err = new Error(ERROR_MESSAGE_DEFAULT);
+    if (!res.ok || !json || json.success === false) {
+      const err = new Error(json?.error || ERROR_MESSAGE_DEFAULT);
       err.status = res.status;
-      err.raw = json;
       throw err;
     }
     return json;
@@ -114,180 +39,6 @@ async function fetchWajikJson(path) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-function normalizeSearchItem(raw, provider) {
-  if (!raw || typeof raw !== 'object') return null;
-  const title = (raw.title || raw.seriesName?.split('\t')?.[0] || '').trim() || 'Tanpa Judul';
-  const id =
-    provider === 'otakudesu'
-      ? String(raw.animeId || extractSlugFromHref(raw.otakudesuUrl || raw.href) || '').trim()
-      : String(raw.slug || raw.animeId || extractSlugFromHref(raw.href) || '').trim();
-  if (!id) return null;
-
-  return {
-    id,
-    provider,
-    title,
-    poster: sanitizeHttpUrl(raw.poster || raw.image || ''),
-    status: cleanStatusLabel(raw.status) || raw.type || raw.episode || '',
-    score: cleanScoreLabel(raw.score),
-    type: raw.type || '',
-    href: sanitizeHttpUrl(raw.href || raw.otakudesuUrl || ''),
-    genres: Array.isArray(raw.genreList)
-      ? raw.genreList.map((g) => (typeof g === 'string' ? g : g?.title)).filter(Boolean)
-      : [],
-  };
-}
-
-function normalizeDetailData(rawJson, provider, fallbackMeta = null) {
-  const root = rawJson?.data;
-  if (!root || typeof root !== 'object') return null;
-  const details = root.details && typeof root.details === 'object' ? root.details : root;
-
-  const title = (details.title || fallbackMeta?.title || '').trim();
-  if (!title) return null;
-
-  const paragraphs = Array.isArray(details.synopsis?.paragraphList)
-    ? details.synopsis.paragraphList
-    : Array.isArray(details.synopsis?.paragraphs)
-      ? details.synopsis.paragraphs
-      : typeof details.synopsis === 'string'
-        ? [details.synopsis]
-        : [];
-
-  const genres = Array.isArray(details.genres)
-    ? details.genres.filter((g) => typeof g === 'string' && g.trim())
-    : Array.isArray(details.genreList)
-      ? details.genreList.map((g) => (typeof g === 'string' ? g : g?.title)).filter(Boolean)
-      : fallbackMeta?.genres || [];
-
-  const rawEpisodes = Array.isArray(details.episodeList) ? details.episodeList : [];
-  const episodes = rawEpisodes
-    .map((ep, idx) => {
-      if (!ep || typeof ep !== 'object') return null;
-      const epId =
-        provider === 'otakudesu'
-          ? String(ep.episodeId || extractSlugFromHref(ep.href) || '').trim()
-          : String(ep.slug || ep.episodeId || extractSlugFromHref(ep.href) || '').trim();
-      if (!epId) return null;
-      const numLabel = ep.episode ?? ep.eps ?? String(idx + 1);
-      return {
-        episodeId: epId,
-        label: String(numLabel).trim(),
-        title: (ep.title || `Episode ${numLabel}`).trim(),
-        date: (ep.date || '').trim(),
-        href: sanitizeHttpUrl(ep.href || ''),
-      };
-    })
-    .filter(Boolean);
-
-  return {
-    provider,
-    title,
-    poster: sanitizeHttpUrl(details.poster || fallbackMeta?.poster || ''),
-    status: cleanStatusLabel(details.status || fallbackMeta?.status || ''),
-    score: cleanScoreLabel(String(details.rating || details.score || fallbackMeta?.score || '')),
-    type: (details.type || fallbackMeta?.type || '').trim(),
-    studio: (details.studio || details.studios || details.producer || '').trim(),
-    duration: (details.duration || '').trim(),
-    season: (details.season || details.aired || details.releasedOn || '').trim(),
-    synopsis: paragraphs.map((p) => String(p).trim()).filter(Boolean),
-    genres,
-    episodes,
-  };
-}
-
-function normalizeEpisodeData(rawJson, provider) {
-  const root = rawJson?.data;
-  if (!root || typeof root !== 'object') return null;
-  const details = root.details && typeof root.details === 'object' ? root.details : root;
-
-  const servers = [];
-  const primaryStream = sanitizeHttpUrl(
-    details.streamingUrl || details.defaultStreamingUrl || details.streamUrl || ''
-  );
-  if (primaryStream) {
-    servers.push({
-      label: 'Server 1 (Utama)',
-      url: primaryStream,
-      serverId: null,
-      kind: isHlsStreamUrl(primaryStream)
-        ? 'hls'
-        : isDirectVideoUrl(primaryStream)
-          ? 'video'
-          : 'iframe',
-    });
-  }
-
-  // Otakudesu quality/serverList
-  if (Array.isArray(details.server?.qualities)) {
-    for (const q of details.server.qualities) {
-      if (!Array.isArray(q?.serverList)) continue;
-      for (const s of q.serverList) {
-        if (!s?.serverId && !s?.url) continue;
-        const safeUrl = sanitizeHttpUrl(s.url);
-        servers.push({
-          label: `${s.title || 'Server'} (${q.title || 'HD'})`,
-          url: safeUrl,
-          serverId: s.serverId ? String(s.serverId) : null,
-          kind: safeUrl
-            ? isHlsStreamUrl(safeUrl)
-              ? 'hls'
-              : isDirectVideoUrl(safeUrl)
-                ? 'video'
-                : 'iframe'
-            : 'resolve',
-        });
-      }
-    }
-  }
-
-  // Oploverz download / mirror links (MP4/MKV)
-  const mirrors = [];
-  if (Array.isArray(details.download)) {
-    for (const formatGroup of details.download) {
-      const fmt = (formatGroup?.title || '').toUpperCase();
-      if (!Array.isArray(formatGroup?.qualityList)) continue;
-      for (const qGroup of formatGroup.qualityList) {
-        const res = qGroup?.title || '';
-        if (!Array.isArray(qGroup?.urlList)) continue;
-        for (const link of qGroup.urlList) {
-          const safeUrl = sanitizeHttpUrl(link?.url);
-          if (!safeUrl) continue;
-          const obj = {
-            label: `${link.title || 'Mirror'} · ${fmt} ${res}`.trim(),
-            url: safeUrl,
-            format: fmt,
-            resolution: res,
-          };
-          mirrors.push(obj);
-          if (isHlsStreamUrl(safeUrl) || isDirectVideoUrl(safeUrl)) {
-            servers.push({
-              label: obj.label,
-              url: safeUrl,
-              serverId: null,
-              kind: isHlsStreamUrl(safeUrl) ? 'hls' : 'video',
-            });
-          }
-        }
-      }
-    }
-  }
-
-  const prevEpSlug = extractSlugFromHref(details.prevEpisode?.href) || details.prevEpisode?.episodeId || '';
-  const nextEpSlug = extractSlugFromHref(details.nextEpisode?.href) || details.nextEpisode?.episodeId || '';
-
-  return {
-    provider,
-    title: (details.title || 'Pemutar Episode').trim(),
-    episodeNumber: (details.episodeNumber || '').trim(),
-    releasedOn: (details.releasedOn || '').trim(),
-    servers,
-    mirrors,
-    prevEpisodeId: details.hasPrevEpisode && prevEpSlug ? prevEpSlug : '',
-    nextEpisodeId: details.hasNextEpisode && nextEpSlug ? nextEpSlug : '',
-  };
 }
 
 function createGridSkeleton(count = 8) {
@@ -311,6 +62,7 @@ function createGridSkeleton(count = 8) {
 }
 
 function createPosterFrame(posterUrl, title, extraClass = '') {
+  const safePoster = sanitizeHttpUrl(posterUrl || '');
   const frame = document.createElement('div');
   frame.className = `aspect-[2/3] w-full rounded-xl border-2 border-[var(--border-ink)] bg-[var(--bg-surface-muted)] overflow-hidden flex items-center justify-center ${extraClass}`;
 
@@ -327,13 +79,13 @@ function createPosterFrame(posterUrl, title, extraClass = '') {
     frame.appendChild(fb);
   };
 
-  if (!posterUrl) {
+  if (!safePoster) {
     renderFallback();
     return frame;
   }
 
   const img = document.createElement('img');
-  img.src = posterUrl;
+  img.src = safePoster;
   img.alt = `Poster ${title}`;
   img.loading = 'lazy';
   img.decoding = 'async';
@@ -346,21 +98,26 @@ function createPosterFrame(posterUrl, title, extraClass = '') {
 }
 
 /**
- * Anime Studio V2 — Powered by Wajik Anime API (Oploverz & Otakudesu)
- * Terpisah sepenuhnya dari Anime Studio V1.
+ * Anime Studio V2 — Direct Stream Extraction (.m3u8 / .mp4) + Bundled hls.js + Media Proxy.
+ * Terpisah sepenuhnya dari Anime Studio V1 dan bebas dari <iframe> pihak ketiga.
  */
 export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) {
   const root = document.createElement('div');
   root.className = 'flex flex-col gap-5 trove-fade-in';
 
+  // Metadata-only cache (stream links are ephemeral and NEVER cached)
   /** @type {Map<string, any>} */
-  const cache = new Map();
+  const metadataCache = new Map();
+
+  const initialAnilistId = Number(initialParams.anilistId || initialParams.id || 0);
+  const initialEp = Number(initialParams.episode || initialParams.ep || 0);
 
   const state = {
-    view: 'search', // 'search' | 'detail'
-    provider: initialParams.provider === 'otakudesu' ? 'otakudesu' : 'oploverz',
+    view: initialAnilistId > 0 ? 'detail' : 'search',
+    feedTab: 'trending', // 'trending' | 'popular'
     searchQuery: typeof initialParams.q === 'string' ? initialParams.q.trim() : '',
-    listTitle: 'Rekomendasi & Rilis Terbaru',
+    listTitle: 'Trending & Rilis Populer',
+    homeData: { trending: [], popular: [] },
     results: [],
     loading: false,
     error: null,
@@ -368,34 +125,31 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     detail: null,
     detailLoading: false,
     detailError: null,
-    selectedEpisodeId: '',
-    episodeData: null,
-    episodeLoading: false,
-    episodeError: null,
-    activeServerIndex: 0,
+    selectedEpisodeNum: initialEp > 0 ? initialEp : 0,
+    audioType: initialParams.type === 'dub' ? 'dub' : 'sub',
+    streamData: null,
+    streamAlternatives: [],
+    activeStreamIndex: 0,
+    streamLoading: false,
+    streamError: null,
     episodePageIndex: 0,
     reverseEpisodeOrder: false,
   };
 
   let searchSeq = 0;
   let detailSeq = 0;
-  let episodeSeq = 0;
-  let activeHls = null;
-  let activeIframeTimer = null;
+  let streamSeq = 0;
+  let activePlayer = null;
   let disposed = false;
 
   const destroyPlayerResources = () => {
-    if (activeIframeTimer) {
-      clearTimeout(activeIframeTimer);
-      activeIframeTimer = null;
-    }
-    if (activeHls) {
+    if (activePlayer) {
       try {
-        activeHls.destroy();
+        activePlayer.destroy();
       } catch {
         // ignore
       }
-      activeHls = null;
+      activePlayer = null;
     }
   };
 
@@ -418,32 +172,28 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
   const labelEl = document.createElement('label');
   labelEl.htmlFor = 'anime-studio-v2-search-input';
   labelEl.className = 'text-xs sm:text-sm font-extrabold text-[var(--text-primary)]';
-  labelEl.textContent = 'Cari Judul Anime';
+  labelEl.textContent = 'Cari Judul Anime (AniList + Direct HLS Stream)';
 
-  const serverToggleWrap = document.createElement('div');
-  serverToggleWrap.className = 'flex items-center gap-1.5';
-  const srvLbl = document.createElement('span');
-  srvLbl.className = 'text-[11px] font-bold text-[var(--text-secondary)] mr-1';
-  srvLbl.textContent = 'Server:';
-  serverToggleWrap.appendChild(srvLbl);
+  const feedToggleWrap = document.createElement('div');
+  feedToggleWrap.className = 'flex items-center gap-1.5';
 
-  const createProviderBtn = (id, text) => {
+  const createFeedBtn = (id, text) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.dataset.provider = id;
+    btn.dataset.feed = id;
     btn.className =
       'px-2.5 py-1 rounded-lg border-2 border-[var(--border-ink)] text-[11px] font-extrabold cursor-pointer transition-colors';
     btn.textContent = text;
     return btn;
   };
 
-  const oploverzBtn = createProviderBtn('oploverz', 'Oploverz (Stabil)');
-  const otakudesuBtn = createProviderBtn('otakudesu', 'Otakudesu');
-  serverToggleWrap.append(oploverzBtn, otakudesuBtn);
+  const trendingBtn = createFeedBtn('trending', 'Trending');
+  const popularBtn = createFeedBtn('popular', 'Sedang Tayang');
+  feedToggleWrap.append(trendingBtn, popularBtn);
 
-  const syncProviderButtons = () => {
-    [oploverzBtn, otakudesuBtn].forEach((btn) => {
-      const active = btn.dataset.provider === state.provider;
+  const syncFeedButtons = () => {
+    [trendingBtn, popularBtn].forEach((btn) => {
+      const active = btn.dataset.feed === state.feedTab && !state.searchQuery;
       if (active) {
         btn.classList.add('bg-[var(--pop-yellow)]', 'text-[#111111]');
         btn.classList.remove('bg-[var(--bg-surface)]', 'text-[var(--text-secondary)]');
@@ -453,9 +203,9 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
       }
     });
   };
-  syncProviderButtons();
+  syncFeedButtons();
 
-  topBar.append(labelEl, serverToggleWrap);
+  topBar.append(labelEl, feedToggleWrap);
 
   const searchForm = document.createElement('form');
   searchForm.className = 'flex flex-col sm:flex-row gap-2.5';
@@ -465,7 +215,7 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
   searchInput.id = 'anime-studio-v2-search-input';
   searchInput.type = 'search';
   searchInput.className = 'trove-input flex-1 text-sm sm:text-base min-h-[50px]';
-  searchInput.placeholder = 'Ketik judul anime lalu tekan Enter (mis. Black Clover, Naruto, Frieren)...';
+  searchInput.placeholder = 'Ketik judul anime lalu tekan Enter (mis. Frieren, One Piece, Solo Leveling)...';
   searchInput.value = state.searchQuery;
 
   const searchBtn = document.createElement('button');
@@ -511,24 +261,16 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     executeSearch(q);
   });
 
-  oploverzBtn.addEventListener('click', () => {
-    const alreadyActive = state.provider === 'oploverz';
-    state.provider = 'oploverz';
-    syncProviderButtons();
-    if (state.searchQuery) executeSearch(state.searchQuery);
-    else loadHomeFeed();
-    if (alreadyActive) showToast?.('Memuat ulang daftar Oploverz...');
+  trendingBtn.addEventListener('click', () => {
+    state.feedTab = 'trending';
+    searchInput.value = '';
+    loadHomeFeed();
   });
 
-  otakudesuBtn.addEventListener('click', () => {
-    const alreadyActive = state.provider === 'otakudesu';
-    state.provider = 'otakudesu';
-    syncProviderButtons();
-    if (state.searchQuery) executeSearch(state.searchQuery);
-    else {
-      loadHomeFeed();
-    }
-    if (alreadyActive) showToast?.('Memuat ulang daftar Otakudesu...');
+  popularBtn.addEventListener('click', () => {
+    state.feedTab = 'popular';
+    searchInput.value = '';
+    loadHomeFeed();
   });
 
   const stage = document.createElement('div');
@@ -537,22 +279,21 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
   root.append(searchCard, stage);
 
   // --------------------------------------------------------------------------
-  // Data Fetching: Search, Home, Detail, Episode & Server
+  // Data Fetching: Home, Search, Detail, Direct Stream Extraction
   // --------------------------------------------------------------------------
   async function loadHomeFeed() {
-    if (state.provider === 'otakudesu') {
-      return executeSearch('black clover');
-    }
-
-    const cacheKey = 'home:oploverz';
     state.view = 'search';
     state.searchQuery = '';
-    state.listTitle = 'Populer & Update Terbaru (Oploverz)';
+    state.listTitle = state.feedTab === 'popular' ? 'Sedang Tayang Populer' : 'Trending Saat Ini';
     state.error = null;
+    syncFeedButtons();
     destroyPlayerResources();
 
-    if (cache.has(cacheKey)) {
-      state.results = cache.get(cacheKey);
+    const cacheKey = 'home:anilist';
+    if (metadataCache.has(cacheKey)) {
+      const cached = metadataCache.get(cacheKey);
+      state.homeData = cached;
+      state.results = state.feedTab === 'popular' ? cached.popular : cached.trending;
       state.loading = false;
       render();
       return;
@@ -563,43 +304,19 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     render();
 
     try {
-      const json = await fetchWajikJson('/oploverz/home');
+      const json = await fetchBackendJson('/api/anime-v2/home');
       if (disposed || seq !== searchSeq) return;
 
-      const popular = Array.isArray(json?.data?.popularToday?.animeList)
-        ? json.data.popularToday.animeList
-        : [];
-      const latest = Array.isArray(json?.data?.latestRelease?.animeList)
-        ? json.data.latestRelease.animeList
-        : [];
-
-      const seenIds = new Set();
-      const normalized = [];
-      for (const raw of [...popular, ...latest]) {
-        const cleanHref = sanitizeHttpUrl(raw?.href);
-        // Home feed items often point to episode URLs; strip "-episode-..." to recover series slug when needed
-        const epSlug = extractSlugFromHref(cleanHref || '');
-        const seriesSlug = epSlug.replace(/-episode-\d+.*$/i, '');
-        const item = normalizeSearchItem(
-          {
-            title: raw?.seriesName?.split('\t')?.[0]?.trim() || raw?.title,
-            poster: raw?.poster,
-            status: raw?.episode ? `${raw.type || 'TV'} · ${raw.episode}` : raw?.type,
-            slug: seriesSlug,
-            href: cleanHref,
-          },
-          'oploverz'
-        );
-        if (!item || seenIds.has(item.id)) continue;
-        seenIds.add(item.id);
-        normalized.push(item);
+      const homeData = {
+        trending: Array.isArray(json.trending) ? json.trending : [],
+        popular: Array.isArray(json.popular) ? json.popular : [],
+      };
+      metadataCache.set(cacheKey, homeData);
+      state.homeData = homeData;
+      state.results = state.feedTab === 'popular' ? homeData.popular : homeData.trending;
+      if (state.results.length === 0) {
+        state.results = homeData.trending.length > 0 ? homeData.trending : homeData.popular;
       }
-
-      if (normalized.length === 0) {
-        throw new Error(ERROR_MESSAGE_DEFAULT);
-      }
-      cache.set(cacheKey, normalized);
-      state.results = normalized;
     } catch {
       if (disposed || seq !== searchSeq) return;
       state.error = ERROR_MESSAGE_DEFAULT;
@@ -616,15 +333,16 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     const clean = (queryText || '').trim();
     if (!clean) return loadHomeFeed();
 
-    const cacheKey = `search:${state.provider}:${clean.toLowerCase()}`;
     state.view = 'search';
     state.searchQuery = clean;
     state.listTitle = `Hasil Pencarian "${clean}"`;
     state.error = null;
+    syncFeedButtons();
     destroyPlayerResources();
 
-    if (cache.has(cacheKey)) {
-      state.results = cache.get(cacheKey);
+    const cacheKey = `search:${clean.toLowerCase()}`;
+    if (metadataCache.has(cacheKey)) {
+      state.results = metadataCache.get(cacheKey);
       state.loading = false;
       render();
       return;
@@ -635,26 +353,11 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     render();
 
     try {
-      const endpoint =
-        state.provider === 'otakudesu'
-          ? `/otakudesu/search?q=${encodeURIComponent(clean)}`
-          : `/oploverz/search?q=${encodeURIComponent(clean)}`;
-
-      const json = await fetchWajikJson(endpoint);
+      const json = await fetchBackendJson(`/api/anime-v2/search?q=${encodeURIComponent(clean)}`);
       if (disposed || seq !== searchSeq) return;
-
-      const rawList = Array.isArray(json?.data?.animeList) ? json.data.animeList : [];
-      const items = rawList
-        .map((raw) => normalizeSearchItem(raw, state.provider))
-        .filter(Boolean);
-
-      if (items.length === 0) {
-        state.results = [];
-        state.error = ERROR_MESSAGE_DEFAULT;
-      } else {
-        cache.set(cacheKey, items);
-        state.results = items;
-      }
+      const items = Array.isArray(json.items) ? json.items : [];
+      metadataCache.set(cacheKey, items);
+      state.results = items;
     } catch {
       if (disposed || seq !== searchSeq) return;
       state.results = [];
@@ -667,26 +370,31 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     }
   }
 
-  async function openAnimeDetail(item) {
-    if (!item?.id) return;
+  async function openAnimeDetail(itemOrId, autoEpisode = 0) {
+    const anilistId = typeof itemOrId === 'number' ? itemOrId : Number(itemOrId?.id || 0);
+    if (!Number.isInteger(anilistId) || anilistId <= 0) return;
+
     destroyPlayerResources();
 
     state.view = 'detail';
-    state.selectedMeta = item;
+    state.selectedMeta = typeof itemOrId === 'object' ? itemOrId : { id: anilistId, title: `Anime #${anilistId}` };
     state.detail = null;
     state.detailError = null;
-    state.selectedEpisodeId = '';
-    state.episodeData = null;
-    state.episodeError = null;
-    state.activeServerIndex = 0;
+    state.selectedEpisodeNum = autoEpisode > 0 ? autoEpisode : 0;
+    state.streamData = null;
+    state.streamAlternatives = [];
+    state.activeStreamIndex = 0;
+    state.streamError = null;
     state.episodePageIndex = 0;
 
-    const provider = item.provider || state.provider;
-    const cacheKey = `detail:${provider}:${item.id}`;
-    if (cache.has(cacheKey)) {
-      state.detail = cache.get(cacheKey);
+    const cacheKey = `detail:${anilistId}`;
+    if (metadataCache.has(cacheKey)) {
+      state.detail = metadataCache.get(cacheKey);
       state.detailLoading = false;
       render();
+      if (autoEpisode > 0) {
+        openEpisode(autoEpisode);
+      }
       return;
     }
 
@@ -696,20 +404,11 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     root.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     try {
-      const endpoint =
-        provider === 'otakudesu'
-          ? `/otakudesu/anime/${encodeURIComponent(item.id)}`
-          : `/oploverz/anime/${encodeURIComponent(item.id)}`;
-
-      const json = await fetchWajikJson(endpoint);
+      const json = await fetchBackendJson(`/api/anime-v2/detail/${encodeURIComponent(String(anilistId))}`);
       if (disposed || seq !== detailSeq) return;
-
-      const parsed = normalizeDetailData(json, provider, item);
-      if (!parsed) {
-        throw new Error(ERROR_MESSAGE_DEFAULT);
-      }
-      cache.set(cacheKey, parsed);
-      state.detail = parsed;
+      if (!json.detail) throw new Error(ERROR_MESSAGE_DEFAULT);
+      metadataCache.set(cacheKey, json.detail);
+      state.detail = json.detail;
     } catch {
       if (disposed || seq !== detailSeq) return;
       state.detailError = ERROR_MESSAGE_DEFAULT;
@@ -717,106 +416,76 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
       if (!disposed && seq === detailSeq) {
         state.detailLoading = false;
         render();
+        if (autoEpisode > 0 && state.detail) {
+          openEpisode(autoEpisode);
+        }
       }
     }
   }
 
-  async function openEpisode(episodeId) {
-    if (!episodeId) return;
+  async function openEpisode(episodeNumber) {
+    const anilistId = Number(state.detail?.id || state.selectedMeta?.id || 0);
+    const epNum = Number(episodeNumber);
+    if (!Number.isInteger(anilistId) || anilistId <= 0) return;
+    if (!Number.isInteger(epNum) || epNum <= 0) return;
+
     destroyPlayerResources();
 
-    const provider = state.detail?.provider || state.provider;
-    state.selectedEpisodeId = episodeId;
-    state.episodeData = null;
-    state.episodeError = null;
-    state.activeServerIndex = 0;
+    state.selectedEpisodeNum = epNum;
+    state.streamData = null;
+    state.streamAlternatives = [];
+    state.activeStreamIndex = 0;
+    state.streamError = null;
 
-    const cacheKey = `ep:${provider}:${episodeId}`;
-    if (cache.has(cacheKey)) {
-      state.episodeData = cache.get(cacheKey);
-      state.episodeLoading = false;
-      render();
+    const seq = ++streamSeq;
+    state.streamLoading = true;
+    render();
+
+    setTimeout(() => {
       document.getElementById('trove-anime-v2-player-section')?.scrollIntoView({
         behavior: 'smooth',
         block: 'center',
       });
-      return;
-    }
-
-    const seq = ++episodeSeq;
-    state.episodeLoading = true;
-    render();
+    }, 30);
 
     try {
-      const endpoint =
-        provider === 'otakudesu'
-          ? `/otakudesu/episode/${encodeURIComponent(episodeId)}`
-          : `/oploverz/episode/${encodeURIComponent(episodeId)}`;
+      // Ephemeral stream links: NEVER cached (no-store)
+      const extractUrl = `/api/anime-v2/extract?anilistId=${encodeURIComponent(String(anilistId))}&episode=${encodeURIComponent(String(epNum))}&type=${encodeURIComponent(state.audioType)}`;
+      const json = await fetchBackendJson(extractUrl, { noStore: true, timeoutMs: 22000 });
+      if (disposed || seq !== streamSeq) return;
 
-      const json = await fetchWajikJson(endpoint);
-      if (disposed || seq !== episodeSeq) return;
-
-      const parsed = normalizeEpisodeData(json, provider);
-      if (!parsed || (parsed.servers.length === 0 && parsed.mirrors.length === 0)) {
-        throw new Error(ERROR_MESSAGE_DEFAULT);
+      const alternatives = Array.isArray(json.alternatives) ? json.alternatives : [];
+      const primary = json.stream || alternatives[0] || null;
+      state.streamData = primary;
+      state.streamAlternatives = alternatives.length > 0 ? alternatives : primary ? [primary] : [];
+      state.activeStreamIndex = 0;
+      if (!primary) {
+        state.streamError = json.message || 'Sumber tidak tersedia untuk episode ini.';
       }
-      cache.set(cacheKey, parsed);
-      state.episodeData = parsed;
     } catch {
-      if (disposed || seq !== episodeSeq) return;
-      state.episodeError = ERROR_MESSAGE_DEFAULT;
+      if (disposed || seq !== streamSeq) return;
+      state.streamData = null;
+      state.streamAlternatives = [];
+      state.streamError = 'Sumber tidak tersedia saat ini.';
     } finally {
-      if (!disposed && seq === episodeSeq) {
-        state.episodeLoading = false;
+      if (!disposed && seq === streamSeq) {
+        state.streamLoading = false;
         render();
-        document.getElementById('trove-anime-v2-player-section')?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'center',
-        });
       }
     }
   }
 
-  async function activateServer(index) {
-    const ep = state.episodeData;
-    if (!ep || !ep.servers[index]) return;
-    const srv = ep.servers[index];
-    state.activeServerIndex = index;
-
-    if (srv.kind === 'resolve' && srv.serverId && !srv.url) {
-      const seq = ++episodeSeq;
-      state.episodeLoading = true;
-      render();
-      try {
-        const json = await fetchWajikJson(
-          `/otakudesu/server/${encodeURIComponent(srv.serverId)}`
-        );
-        if (disposed || seq !== episodeSeq) return;
-        const resolvedUrl = sanitizeHttpUrl(json?.data?.url || json?.url);
-        if (!resolvedUrl) throw new Error(ERROR_MESSAGE_DEFAULT);
-        srv.url = resolvedUrl;
-        srv.kind = isHlsStreamUrl(resolvedUrl)
-          ? 'hls'
-          : isDirectVideoUrl(resolvedUrl)
-            ? 'video'
-            : 'iframe';
-      } catch {
-        if (disposed || seq !== episodeSeq) return;
-        showToast?.(ERROR_MESSAGE_DEFAULT, 'error');
-      } finally {
-        if (!disposed && seq === episodeSeq) {
-          state.episodeLoading = false;
-          render();
-        }
-      }
-      return;
-    }
-
+  function switchStreamServer(index) {
+    if (index < 0 || index >= state.streamAlternatives.length) return;
+    destroyPlayerResources();
+    state.activeStreamIndex = index;
+    state.streamData = state.streamAlternatives[index];
+    state.streamError = null;
     render();
   }
 
   // --------------------------------------------------------------------------
-  // Views: Search Grid & Detail + Player
+  // Views: Search Grid & Detail + Direct HLS Player
   // --------------------------------------------------------------------------
   function renderSearchView() {
     searchCard.classList.remove('hidden');
@@ -849,7 +518,9 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
       empty.appendChild(createIcon('search', 28, 'text-[var(--text-muted)]'));
       const p = document.createElement('p');
       p.className = 'text-sm font-bold text-[var(--text-secondary)]';
-      p.textContent = state.listTitle || 'Masukkan judul anime untuk memulai pencarian.';
+      p.textContent = state.searchQuery
+        ? `Tidak ditemukan anime untuk "${state.searchQuery}".`
+        : 'Masukkan judul anime untuk memulai pencarian.';
       empty.appendChild(p);
       stage.appendChild(empty);
       return;
@@ -862,12 +533,12 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     h2.textContent = `${state.listTitle} (${state.results.length})`;
     headRow.appendChild(h2);
 
-    if (state.searchQuery && state.provider === 'oploverz') {
+    if (state.searchQuery) {
       const backHomeBtn = document.createElement('button');
       backHomeBtn.type = 'button';
       backHomeBtn.className =
         'text-xs font-extrabold underline text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer';
-      backHomeBtn.textContent = 'Lihat Populer & Terbaru';
+      backHomeBtn.textContent = 'Kembali ke Trending';
       backHomeBtn.addEventListener('click', () => {
         searchInput.value = '';
         loadHomeFeed();
@@ -877,7 +548,6 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
 
     stage.appendChild(headRow);
 
-    // Grid responsif: 2 kolom di mobile, 4 kolom di desktop
     const grid = document.createElement('div');
     grid.className = 'grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5';
 
@@ -900,11 +570,14 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
       const metaRow = document.createElement('div');
       metaRow.className = 'flex flex-wrap items-center justify-between gap-1.5';
 
-      if (item.status) {
+      const statusLabel = item.latestEpisode
+        ? `${item.format || 'TV'} · ${item.latestEpisode} Eps`
+        : item.status || item.format;
+      if (statusLabel) {
         const statusBadge = document.createElement('span');
         statusBadge.className =
           'px-2 py-0.5 rounded-md border border-[var(--border-ink)] bg-[var(--pop-yellow)] text-[#111111] text-[10px] font-extrabold truncate max-w-full';
-        statusBadge.textContent = item.status;
+        statusBadge.textContent = statusLabel;
         metaRow.appendChild(statusBadge);
       }
 
@@ -925,10 +598,7 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
       grid.appendChild(card);
     });
 
-    stage.append(
-      grid,
-      createSourceBar(`API: Wajik Anime (${state.provider === 'otakudesu' ? 'Otakudesu' : 'Oploverz'})`)
-    );
+    stage.append(grid, createSourceBar('AniList Metadata · Ekstraksi Stream Langsung (@iamglitch404/qtme)'));
   }
 
   function renderPlayerSection() {
@@ -936,31 +606,13 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     section.id = 'trove-anime-v2-player-section';
     section.className = 'trove-surface rounded-2xl p-4 sm:p-5 flex flex-col gap-4 trove-fade-in';
 
-    if (state.episodeLoading) {
-      const box = document.createElement('div');
-      box.className = 'flex flex-col items-center justify-center gap-3 py-10 text-center';
-      box.appendChild(createIcon('loader', 26, 'trove-spin'));
-      const t = document.createElement('p');
-      t.className = 'text-xs sm:text-sm font-bold text-[var(--text-secondary)]';
-      t.textContent = 'Memuat link server & stream episode...';
-      box.appendChild(t);
-      section.appendChild(box);
-      return section;
-    }
-
-    if (state.episodeError || !state.episodeData) {
-      const retryBtn = document.createElement('button');
-      retryBtn.type = 'button';
-      retryBtn.className = 'trove-btn trove-btn-primary text-xs';
-      retryBtn.textContent = 'Coba Lagi';
-      retryBtn.addEventListener('click', () => openEpisode(state.selectedEpisodeId));
-      section.appendChild(
-        createInfoErrorBox(state.episodeError || ERROR_MESSAGE_DEFAULT, '', null, showToast, retryBtn)
-      );
-      return section;
-    }
-
-    const ep = state.episodeData;
+    const d = state.detail;
+    const epNumbers = Array.isArray(d?.episodesList) ? d.episodesList.map((e) => e.number) : [];
+    const curEpNum = state.selectedEpisodeNum;
+    const curIdx = epNumbers.indexOf(curEpNum);
+    const prevEp = curIdx > 0 ? epNumbers[curIdx - 1] : curEpNum > 1 ? curEpNum - 1 : 0;
+    const nextEp =
+      curIdx >= 0 && curIdx < epNumbers.length - 1 ? epNumbers[curIdx + 1] : 0;
 
     const head = document.createElement('div');
     head.className = 'flex flex-wrap items-center justify-between gap-2.5';
@@ -970,221 +622,135 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     titleWrap.appendChild(createIcon('play', 18, 'shrink-0'));
     const h3 = document.createElement('h3');
     h3.className = 'text-sm sm:text-base font-extrabold truncate';
-    h3.textContent = ep.title;
+    const epItem = d?.episodesList?.find((e) => e.number === curEpNum);
+    h3.textContent = epItem?.title && epItem.title !== `Episode ${curEpNum}`
+      ? `Episode ${curEpNum} — ${epItem.title}`
+      : `${d?.title || 'Anime'} · Episode ${curEpNum}`;
     titleWrap.appendChild(h3);
 
-    const navBtns = document.createElement('div');
-    navBtns.className = 'flex items-center gap-2';
-    if (ep.prevEpisodeId) {
+    const rightControls = document.createElement('div');
+    rightControls.className = 'flex flex-wrap items-center gap-2';
+
+    // Sub / Dub switcher
+    const audioSwitch = document.createElement('div');
+    audioSwitch.className = 'inline-flex rounded-lg border-2 border-[var(--border-ink)] overflow-hidden';
+    ['sub', 'dub'].forEach((variant) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        state.audioType === variant
+          ? 'px-2.5 py-1 bg-[var(--pop-yellow)] text-[#111111] text-xs font-extrabold cursor-pointer'
+          : 'px-2.5 py-1 bg-[var(--bg-surface)] text-[var(--text-secondary)] text-xs font-bold cursor-pointer hover:bg-[var(--bg-surface-muted)]';
+      btn.textContent = variant.toUpperCase();
+      btn.addEventListener('click', () => {
+        if (state.audioType === variant) return;
+        state.audioType = variant;
+        openEpisode(curEpNum);
+      });
+      audioSwitch.appendChild(btn);
+    });
+    rightControls.appendChild(audioSwitch);
+
+    if (prevEp > 0) {
       const prevBtn = document.createElement('button');
       prevBtn.type = 'button';
       prevBtn.className = 'trove-btn trove-btn-secondary text-xs py-1.5 px-3';
       prevBtn.appendChild(createIcon('chevronLeft', 14));
       const pTxt = document.createElement('span');
-      pTxt.textContent = 'Eps Sebelumnya';
+      pTxt.textContent = 'Prev';
       prevBtn.appendChild(pTxt);
-      prevBtn.addEventListener('click', () => openEpisode(ep.prevEpisodeId));
-      navBtns.appendChild(prevBtn);
+      prevBtn.addEventListener('click', () => openEpisode(prevEp));
+      rightControls.appendChild(prevBtn);
     }
-    if (ep.nextEpisodeId) {
+    if (nextEp > 0) {
       const nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.className = 'trove-btn trove-btn-primary text-xs py-1.5 px-3';
       const nTxt = document.createElement('span');
-      nTxt.textContent = 'Eps Berikutnya';
+      nTxt.textContent = 'Next';
       nextBtn.appendChild(nTxt);
       nextBtn.appendChild(createIcon('chevronRight', 14));
-      nextBtn.addEventListener('click', () => openEpisode(ep.nextEpisodeId));
-      navBtns.appendChild(nextBtn);
+      nextBtn.addEventListener('click', () => openEpisode(nextEp));
+      rightControls.appendChild(nextBtn);
     }
 
-    head.append(titleWrap, navBtns);
+    head.append(titleWrap, rightControls);
     section.appendChild(head);
 
-    // Server selector row (termasuk tombol "Tonton Server 1")
-    if (ep.servers.length > 0) {
-      const serverRow = document.createElement('div');
-      serverRow.className = 'flex flex-wrap items-center gap-2';
-      ep.servers.forEach((srv, idx) => {
-        const isCurrent = idx === state.activeServerIndex;
+    if (state.streamLoading) {
+      const box = document.createElement('div');
+      box.className =
+        'w-full aspect-video max-h-[60vh] min-h-[260px] rounded-2xl border-2 border-[var(--border-ink)] bg-[#0b0d13] text-white flex flex-col items-center justify-center gap-3 text-center p-6';
+      box.appendChild(createIcon('loader', 28, 'trove-spin text-[var(--pop-yellow)]'));
+      const t = document.createElement('p');
+      t.className = 'text-xs sm:text-sm font-bold text-white/85';
+      t.textContent = 'Mengekstrak stream langsung (.m3u8 / .mp4)...';
+      box.appendChild(t);
+      section.appendChild(box);
+      return section;
+    }
+
+    // Server switcher for extracted direct streams (only when >1 direct stream exists)
+    if (state.streamAlternatives.length > 1) {
+      const srvRow = document.createElement('div');
+      srvRow.className = 'flex flex-wrap items-center gap-2';
+      const lbl = document.createElement('span');
+      lbl.className = 'text-xs font-extrabold text-[var(--text-secondary)]';
+      lbl.textContent = 'Stream Server:';
+      srvRow.appendChild(lbl);
+
+      state.streamAlternatives.forEach((srv, idx) => {
+        const isCurrent = idx === state.activeStreamIndex;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = isCurrent
-          ? 'trove-btn trove-btn-primary text-xs py-2 px-3.5'
-          : 'trove-btn trove-btn-secondary text-xs py-2 px-3.5';
-        btn.appendChild(createIcon('play', 13));
+          ? 'trove-btn trove-btn-primary text-xs py-1.5 px-3'
+          : 'trove-btn trove-btn-secondary text-xs py-1.5 px-3';
+        btn.appendChild(createIcon('zap', 12));
         const txt = document.createElement('span');
-        txt.textContent = idx === 0 ? 'Tonton Server 1' : srv.label;
+        txt.textContent = `${srv.provider || `Stream ${idx + 1}`} (${srv.type.toUpperCase()})`;
         btn.appendChild(txt);
-        btn.addEventListener('click', () => activateServer(idx));
-        serverRow.appendChild(btn);
+        btn.addEventListener('click', () => switchStreamServer(idx));
+        srvRow.appendChild(btn);
       });
-      section.appendChild(serverRow);
+      section.appendChild(srvRow);
     }
 
-    const activeSrv = ep.servers[state.activeServerIndex] || ep.servers[0] || null;
-    if (activeSrv?.url) {
-      const playerShell = document.createElement('div');
-      playerShell.className =
-        'relative w-full h-[55vh] sm:h-[70vh] min-h-[320px] max-h-[760px] rounded-2xl border-2 border-[var(--border-ink)] bg-[#0b0d13] shadow-[4px_4px_0_0_var(--shadow-ink)] overflow-hidden flex items-center justify-center';
-
-      const statusMsg = document.createElement('div');
-      statusMsg.className =
-        'hidden rounded-xl border-2 border-[var(--state-error-border)] bg-[var(--state-error-bg)] text-[var(--state-error-text)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5';
-      statusMsg.setAttribute('role', 'alert');
-      const smTxt = document.createElement('span');
-      smTxt.className = 'text-xs sm:text-sm font-bold';
-      smTxt.textContent =
-        'Server video tidak dapat dimuat di dalam iframe (atau diblokir penyedia). Buka langsung di tab baru.';
-      const openSrvDirect = document.createElement('a');
-      openSrvDirect.href = activeSrv.url;
-      openSrvDirect.target = '_blank';
-      openSrvDirect.rel = 'noopener noreferrer';
-      openSrvDirect.className = 'trove-btn trove-btn-primary text-xs shrink-0 self-start sm:self-center';
-      openSrvDirect.appendChild(createIcon('externalLink', 14));
-      const osLbl = document.createElement('span');
-      osLbl.textContent = 'Tonton Server 1 (Tab Baru)';
-      openSrvDirect.appendChild(osLbl);
-      statusMsg.append(smTxt, openSrvDirect);
-
-      if (activeSrv.kind === 'hls' || activeSrv.kind === 'video') {
-        const video = document.createElement('video');
-        video.controls = true;
-        video.playsInline = true;
-        video.className = 'w-full h-full bg-black';
-
-        if (activeSrv.kind === 'hls') {
-          if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = activeSrv.url;
-          } else {
-            ensureHlsJs()
-              .then((Hls) => {
-                if (disposed) return;
-                if (Hls.isSupported()) {
-                  activeHls = new Hls();
-                  activeHls.loadSource(activeSrv.url);
-                  activeHls.attachMedia(video);
-                  activeHls.on(Hls.Events.ERROR, (_, data) => {
-                    if (data?.fatal) {
-                      statusMsg.classList.remove('hidden');
-                    }
-                  });
-                } else {
-                  statusMsg.classList.remove('hidden');
-                }
-              })
-              .catch(() => {
-                statusMsg.classList.remove('hidden');
-              });
-          }
-        } else {
-          video.src = activeSrv.url;
-          video.addEventListener('error', () => {
-            statusMsg.classList.remove('hidden');
-          });
+    destroyPlayerResources();
+    activePlayer = createAnimeVideoPlayer({
+      stream: state.streamData,
+      poster: d?.banner || d?.poster || '',
+      title: h3.textContent,
+      hasPrevEpisode: prevEp > 0,
+      hasNextEpisode: nextEp > 0,
+      onPrevEpisode: () => prevEp > 0 && openEpisode(prevEp),
+      onNextEpisode: () => nextEp > 0 && openEpisode(nextEp),
+      onRetry: () => openEpisode(curEpNum),
+      onFatalError: () => {
+        const nextIdx = state.activeStreamIndex + 1;
+        if (nextIdx < state.streamAlternatives.length) {
+          showToast?.('Stream gagal, mencoba server langsung berikutnya...');
+          switchStreamServer(nextIdx);
+          return true;
         }
-        playerShell.appendChild(video);
-      } else {
-        const loadingOverlay = document.createElement('div');
-        loadingOverlay.className =
-          'absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[#0b0d13]/95 text-white text-center px-4';
-        loadingOverlay.appendChild(createIcon('loader', 24, 'trove-spin'));
-        const lTxt = document.createElement('p');
-        lTxt.className = 'text-xs sm:text-sm font-bold';
-        lTxt.textContent = 'Memuat pemutar video...';
-        loadingOverlay.appendChild(lTxt);
+        return false;
+      },
+    });
+    section.appendChild(activePlayer.element);
 
-        const iframe = document.createElement('iframe');
-        iframe.src = activeSrv.url;
-        iframe.title = ep.title;
-        iframe.className = 'block w-full h-full border-0 bg-black';
-        iframe.setAttribute('frameborder', '0');
-        iframe.setAttribute('allowfullscreen', '');
-        iframe.setAttribute('referrerpolicy', 'no-referrer');
-
-        activeIframeTimer = setTimeout(() => {
-          loadingOverlay.classList.add('hidden');
-          statusMsg.classList.remove('hidden');
-        }, IFRAME_LOAD_TIMEOUT_MS);
-
-        iframe.addEventListener('load', () => {
-          if (activeIframeTimer) {
-            clearTimeout(activeIframeTimer);
-            activeIframeTimer = null;
-          }
-          loadingOverlay.classList.add('hidden');
-          try {
-            const doc = iframe.contentDocument;
-            if (doc && (!doc.body || doc.body.innerHTML.trim() === '')) {
-              statusMsg.classList.remove('hidden');
-            }
-          } catch {
-            // Cross-origin frame
-          }
-        });
-
-        iframe.addEventListener('error', () => {
-          if (activeIframeTimer) {
-            clearTimeout(activeIframeTimer);
-            activeIframeTimer = null;
-          }
-          loadingOverlay.classList.add('hidden');
-          statusMsg.classList.remove('hidden');
-        });
-
-        playerShell.append(loadingOverlay, iframe);
-      }
-
-      const footBar = document.createElement('div');
-      footBar.className = 'flex flex-wrap items-center justify-between gap-2 text-xs';
-
-      const directBtn = document.createElement('a');
-      directBtn.href = activeSrv.url;
-      directBtn.target = '_blank';
-      directBtn.rel = 'noopener noreferrer';
-      directBtn.className = 'trove-btn trove-btn-secondary text-xs py-2 px-3';
-      directBtn.appendChild(createIcon('externalLink', 14));
-      const dLbl = document.createElement('span');
-      dLbl.textContent = 'Buka Player di Tab Baru';
-      directBtn.appendChild(dLbl);
-
-      const blankBtn = document.createElement('button');
-      blankBtn.type = 'button';
-      blankBtn.className =
-        'font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline cursor-pointer';
-      blankBtn.textContent = 'Iframe blank / diblokir?';
-      blankBtn.addEventListener('click', () => {
-        statusMsg.classList.remove('hidden');
-      });
-
-      footBar.append(directBtn, blankBtn);
-      section.append(playerShell, statusMsg, footBar);
-    }
-
-    // Link Mirror / Download MP4 & MKV dari API
-    if (ep.mirrors.length > 0) {
-      const mBox = document.createElement('div');
-      mBox.className = 'pt-3 border-t border-[var(--border-ink)]/15 flex flex-col gap-2';
-      const mLbl = document.createElement('p');
-      mLbl.className = 'text-xs font-extrabold text-[var(--text-secondary)]';
-      mLbl.textContent = 'Tautan Server / Resolusi Alternatif:';
-      const mRow = document.createElement('div');
-      mRow.className = 'flex flex-wrap gap-2';
-      ep.mirrors.slice(0, 8).forEach((m) => {
-        const a = document.createElement('a');
-        a.href = m.url;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.className =
-          'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-ink)] bg-[var(--bg-surface-muted)] hover:bg-[var(--pop-yellow)] hover:text-[#111111] text-xs font-bold transition-colors';
-        a.appendChild(createIcon('externalLink', 12));
-        const t = document.createElement('span');
-        t.textContent = m.label;
-        a.appendChild(t);
-        mRow.appendChild(a);
-      });
-      mBox.append(mLbl, mRow);
-      section.appendChild(mBox);
+    if (state.streamData) {
+      const infoFoot = document.createElement('div');
+      infoFoot.className = 'flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]';
+      const provBadge = document.createElement('span');
+      provBadge.className = 'font-bold';
+      provBadge.textContent = `Provider aktif: ${state.streamData.provider} · Format: ${state.streamData.type.toUpperCase()} · Proxy HLS aktif`;
+      const reloadBtn = document.createElement('button');
+      reloadBtn.type = 'button';
+      reloadBtn.className = 'font-extrabold underline hover:text-[var(--text-primary)] cursor-pointer';
+      reloadBtn.textContent = 'Ekstrak ulang link stream';
+      reloadBtn.addEventListener('click', () => openEpisode(curEpNum));
+      infoFoot.append(provBadge, reloadBtn);
+      section.appendChild(infoFoot);
     }
 
     return section;
@@ -1218,9 +784,6 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     }
 
     if (state.detailError || !state.detail) {
-      const actions = document.createElement('div');
-      actions.className = 'flex flex-wrap gap-2';
-
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
       retryBtn.className = 'trove-btn trove-btn-primary text-xs';
@@ -1229,32 +792,15 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
       rTxt.textContent = 'Coba Lagi';
       retryBtn.appendChild(rTxt);
       retryBtn.addEventListener('click', () => openAnimeDetail(state.selectedMeta));
-      actions.appendChild(retryBtn);
-
-      if (state.selectedMeta?.provider === 'otakudesu') {
-        const switchBtn = document.createElement('button');
-        switchBtn.type = 'button';
-        switchBtn.className = 'trove-btn trove-btn-secondary text-xs';
-        switchBtn.textContent = 'Cari via Server Oploverz';
-        switchBtn.addEventListener('click', () => {
-          state.provider = 'oploverz';
-          syncProviderButtons();
-          const q = state.selectedMeta.title.replace(/\s*Subtitle Indonesia$/i, '').trim();
-          searchInput.value = q;
-          executeSearch(q);
-        });
-        actions.appendChild(switchBtn);
-      }
-
       stage.appendChild(
-        createInfoErrorBox(state.detailError || ERROR_MESSAGE_DEFAULT, '', null, showToast, actions)
+        createInfoErrorBox(state.detailError || ERROR_MESSAGE_DEFAULT, '', null, showToast, retryBtn)
       );
       return;
     }
 
     const d = state.detail;
 
-    // 1. Detail Card (Poster + Info + Genre + Sinopsis)
+    // 1. Detail Card
     const detailCard = document.createElement('article');
     detailCard.className = 'trove-surface rounded-2xl p-5 sm:p-6 flex flex-col gap-5';
 
@@ -1287,13 +833,21 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
       sc.appendChild(t);
       metaRow.appendChild(sc);
     }
-    [d.status, d.type, d.studio, d.duration, d.season].filter(Boolean).forEach((val) => {
-      const pill = document.createElement('span');
-      pill.className =
-        'px-2.5 py-1 rounded-lg border border-[var(--border-ink)]/40 bg-[var(--bg-surface-muted)] text-xs font-bold';
-      pill.textContent = val;
-      metaRow.appendChild(pill);
-    });
+    [
+      d.status,
+      d.format,
+      d.studio,
+      d.duration ? `${d.duration} mnt/eps` : '',
+      d.season,
+    ]
+      .filter(Boolean)
+      .forEach((val) => {
+        const pill = document.createElement('span');
+        pill.className =
+          'px-2.5 py-1 rounded-lg border border-[var(--border-ink)]/40 bg-[var(--bg-surface-muted)] text-xs font-bold';
+        pill.textContent = val;
+        metaRow.appendChild(pill);
+      });
     if (metaRow.childNodes.length > 0) infoCol.appendChild(metaRow);
 
     if (d.genres.length > 0) {
@@ -1328,8 +882,8 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     detailCard.appendChild(grid);
     stage.appendChild(detailCard);
 
-    // 2. Player Section (muncul saat episode dipilih)
-    if (state.selectedEpisodeId) {
+    // 2. Direct Video Player Section
+    if (state.selectedEpisodeNum > 0) {
       stage.appendChild(renderPlayerSection());
     }
 
@@ -1341,13 +895,13 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     epHead.className = 'flex flex-wrap items-center justify-between gap-2';
     const epTitle = document.createElement('h3');
     epTitle.className = 'text-sm sm:text-base font-extrabold';
-    epTitle.textContent = `Daftar Episode (${d.episodes.length})`;
+    epTitle.textContent = `Daftar Episode (${d.episodesList.length})`;
 
     const orderBtn = document.createElement('button');
     orderBtn.type = 'button';
     orderBtn.className =
       'px-3 py-1.5 rounded-lg border border-[var(--border-ink)]/50 bg-[var(--bg-surface-muted)] hover:bg-[var(--bg-surface)] text-xs font-bold cursor-pointer';
-    orderBtn.textContent = state.reverseEpisodeOrder ? 'Urutan: Terawal -> Terbaru' : 'Urutan: Terbaru -> Terawal';
+    orderBtn.textContent = state.reverseEpisodeOrder ? 'Urutan: Terbaru -> Terawal' : 'Urutan: Terawal -> Terbaru';
     orderBtn.addEventListener('click', () => {
       state.reverseEpisodeOrder = !state.reverseEpisodeOrder;
       state.episodePageIndex = 0;
@@ -1357,16 +911,16 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     epHead.append(epTitle, orderBtn);
     epCard.appendChild(epHead);
 
-    if (d.episodes.length === 0) {
+    if (d.episodesList.length === 0) {
       const noEp = document.createElement('p');
       noEp.className = 'text-xs sm:text-sm font-bold text-[var(--text-secondary)]';
-      noEp.textContent = ERROR_MESSAGE_DEFAULT;
+      noEp.textContent = 'Anime ini belum memiliki episode yang tayang.';
       epCard.appendChild(noEp);
       stage.appendChild(epCard);
       return;
     }
 
-    const orderedEpisodes = state.reverseEpisodeOrder ? [...d.episodes].reverse() : d.episodes;
+    const orderedEpisodes = state.reverseEpisodeOrder ? [...d.episodesList].reverse() : d.episodesList;
     const totalPages = Math.ceil(orderedEpisodes.length / EPISODES_PER_PAGE);
     if (totalPages > 1) {
       const pageBar = document.createElement('div');
@@ -1397,7 +951,7 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
     epGrid.className = 'grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5';
 
     pageEpisodes.forEach((ep) => {
-      const isSelected = ep.episodeId === state.selectedEpisodeId;
+      const isSelected = ep.number === state.selectedEpisodeNum;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = isSelected
@@ -1406,18 +960,20 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
 
       const epNum = document.createElement('span');
       epNum.className = 'text-xs sm:text-sm font-extrabold';
-      epNum.textContent = `Episode ${ep.label}`;
+      epNum.textContent = `Episode ${ep.number}`;
 
-      if (ep.date) {
+      const subText =
+        ep.title && ep.title !== `Episode ${ep.number}` ? ep.title : ep.aired || (ep.filler ? 'Filler' : '');
+      if (subText) {
         const dt = document.createElement('span');
         dt.className = 'text-[10px] font-semibold opacity-75 truncate';
-        dt.textContent = ep.date;
+        dt.textContent = subText;
         btn.append(epNum, dt);
       } else {
         btn.appendChild(epNum);
       }
 
-      btn.addEventListener('click', () => openEpisode(ep.episodeId));
+      btn.addEventListener('click', () => openEpisode(ep.number));
       epGrid.appendChild(btn);
     });
 
@@ -1427,6 +983,7 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
 
   function render() {
     if (disposed) return;
+    destroyPlayerResources();
     stage.innerHTML = '';
     if (state.view === 'detail') {
       renderDetailView();
@@ -1436,7 +993,9 @@ export function renderAnimeStudioV2Tool({ initialParams = {}, showToast } = {}) 
   }
 
   // Initial Boot
-  if (state.searchQuery) {
+  if (initialAnilistId > 0) {
+    openAnimeDetail(initialAnilistId, initialEp);
+  } else if (state.searchQuery) {
     executeSearch(state.searchQuery);
   } else {
     loadHomeFeed();

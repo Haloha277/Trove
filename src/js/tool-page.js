@@ -41,6 +41,7 @@ import { renderRoadmapTool } from './roadmap/index.js';
 import { renderKomikuTool } from './komiku/index.js';
 import { renderAnimeStudioTool } from './anime-studio/index.js';
 import { renderAnimeStudioV2Tool } from './anime-studio-v2/index.js';
+import { renderYouTubeTool } from './youtube/index.js';
 import { renderTroveAiTool } from './ai/trove-ai.js';
 import { renderFileConverterTool } from './utility/file-converter/index.js';
 import { renderToolsMiTool } from './tools/tools-mi/index.js';
@@ -1960,8 +1961,9 @@ function renderLocalBgRemoverResult(result, sourceFile, showToast) {
 export function renderGenericToolPage({ tool, initialParams = {}, navigate, showToast }) {
   const category = getCategoryById(tool.kategori);
   const isScience = tool.kategori === 'science';
+  const isYouTube = tool.customRenderer === 'youtube';
   const section = document.createElement('section');
-  section.className = `${tool.wideLayout ? 'max-w-6xl' : 'max-w-4xl'} ${isScience ? 'trove-science-scope' : ''} mx-auto w-full flex flex-col gap-5 trove-fade-in`;
+  section.className = `${isYouTube ? 'max-w-[1440px]' : tool.wideLayout ? 'max-w-6xl' : 'max-w-4xl'} ${isScience ? 'trove-science-scope' : ''} mx-auto w-full flex flex-col gap-5 trove-fade-in`;
 
   // Top row: Back button + Breadcrumb
   const topRow = document.createElement('div');
@@ -2102,6 +2104,7 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
       komiku: renderKomikuTool,
       animeStudio: renderAnimeStudioTool,
       animeStudioV2: renderAnimeStudioV2Tool,
+      youtube: renderYouTubeTool,
       randomAnimeV2: renderRandomAnimeV2Tool,
       troveAi: renderTroveAiTool,
       fileConverter: renderFileConverterTool,
@@ -2117,7 +2120,11 @@ export function renderGenericToolPage({ tool, initialParams = {}, navigate, show
         navigate,
         showToast,
       });
-      section.append(topRow, cardWrap, customContent);
+      if (isYouTube) {
+        section.append(topRow, customContent);
+      } else {
+        section.append(topRow, cardWrap, customContent);
+      }
       return section;
     }
   }
